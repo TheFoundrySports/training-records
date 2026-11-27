@@ -51,6 +51,13 @@ export function WorkoutChip({ workout }: WorkoutChipProps) {
   // (`features/workouts/pages/WorkoutListPage.tsx`) so calendar and list
   // stay in sync — single source of truth in `material-tokens.ts`.
   const categoryColor = palettes[mode][workout.type]
+  // Issue #114: the chip title is TEXT rendered on the calendar grid, whose
+  // backdrop is the `--border` token (#e5e5e5 in light mode). `main` does not
+  // clear WCAG AA there for every category (cyan-700 #0e7490 = 4.25:1), so the
+  // light theme uses the darker `dark` variant of the same hue. In dark mode
+  // the backdrop is dark and `main` is already the bright, AA-safe variant.
+  // The shared palette in `material-tokens.ts` stays untouched.
+  const titleColor = mode === 'light' ? categoryColor.dark : categoryColor.main
 
   function handleClick() {
     void navigate(`/workouts/${workout.id}`)
@@ -61,10 +68,13 @@ export function WorkoutChip({ workout }: WorkoutChipProps) {
       onClick={handleClick}
       className={cn(
         'flex w-full items-center gap-1 rounded px-1.5 py-0.5 text-left text-xs hover:bg-muted transition-colors cursor-pointer',
-        // Keep the dashed + faded treatment so planned chips remain visually
+        // Keep the dashed treatment so planned chips remain visually
         // distinct, but tint the dashed border with the category color so
         // type is still recognizable at a glance (issue #100 acceptance).
-        isPlanned && 'opacity-70 border border-dashed',
+        // The planned state is a muted fill, not a faded chip: dimming the
+        // whole chip with `opacity` blended the title color into the
+        // background and dropped it below WCAG AA (issue #114).
+        isPlanned && 'bg-muted/60 border border-dashed',
       )}
       style={isPlanned ? { borderColor: categoryColor.main } : undefined}
       aria-label={
@@ -73,7 +83,7 @@ export function WorkoutChip({ workout }: WorkoutChipProps) {
     >
       <span
         className="truncate flex-1 min-w-0 font-medium"
-        style={{ color: categoryColor.main }}
+        style={{ color: titleColor }}
         title={workout.title}
       >
         {truncate(workout.title, MAX_TITLE_LENGTH)}

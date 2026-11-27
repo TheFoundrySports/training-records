@@ -1,23 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { palettes } from '../material-tokens'
-
-/** WCAG 2.x relative luminance. */
-function relativeLuminance(hex: string): number {
-  const value = hex.replace('#', '')
-  const channels = [0, 2, 4].map((offset) => parseInt(value.slice(offset, offset + 2), 16) / 255)
-  const [r, g, b] = channels.map((channel) =>
-    channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4,
-  )
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b
-}
-
-function contrastRatio(foreground: string, background: string): number {
-  const foregroundLuminance = relativeLuminance(foreground)
-  const backgroundLuminance = relativeLuminance(background)
-  const lighter = Math.max(foregroundLuminance, backgroundLuminance)
-  const darker = Math.min(foregroundLuminance, backgroundLuminance)
-  return (lighter + 0.05) / (darker + 0.05)
-}
+import { contrastRatio } from '@/test-utils/color-contrast'
 
 const CATEGORIES = ['crossfit', 'functional', 'bjj'] as const
 const MODES = ['light', 'dark'] as const
