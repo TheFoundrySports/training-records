@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { screen, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, useLocation } from 'react-router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { WorkoutListPage } from './WorkoutListPage'
 import type { Workout } from '../workout.types'
@@ -50,6 +50,27 @@ function renderPage() {
   return renderWithMuiTheme(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
+        <WorkoutListPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+/** Exposes the current location search string so URL changes can be asserted. */
+function LocationProbe() {
+  const location = useLocation()
+  return <div data-testid="location-search">{location.search}</div>
+}
+
+/** Render the page at a given URL (query params included). */
+function renderPageAt(initialEntry: string) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  return renderWithMuiTheme(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <LocationProbe />
         <WorkoutListPage />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -253,6 +274,68 @@ describe('WorkoutListPage', () => {
     // Hierarchy: Log = contained (primary), Import = outlined (secondary)
     expect(importBtn.className).toMatch(/outlined/i)
     expect(logBtn.className).toMatch(/contained/i)
+  })
+})
+
+/**
+ * Roll outcome drill-down from the BJJ dashboard (issue #94).
+ * The dashboard links to `/workouts?outcome=<key>`; the list must read that
+ * param, filter by it and expose the active filter.
+ */
+describe('WorkoutListPage — roll outcome filter from the URL (#94)', () => {
+  it('passes a valid outcome param to the workouts hook', () => {
+    mockReturn({ data: [], isLoading: false, isError: false, error: null })
+    renderPageAt('/workouts?outcome=neutral')
+    expect(mockUseWorkouts).toHaveBeenLastCalledWith({ type: 'all', outcome: 'neutral' })
+  })
+
+  it('shows the active outcome filter chip with the human label', () => {
+    mockReturn({ data: [], isLoading: false, isError: false, error: null })
+    renderPageAt('/workouts?outcome=position_gain')
+    expect(
+      screen.getByRole('button', { name: /outcome filter: position gain/i }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Position gain')).toBeInTheDocument()
+  })
+
+  it('removes the outcome param from the URL when the chip delete action is used', async () => {
+    const user = (await import('@testing-library/user-event')).default
+    mockReturn({ data: [], isLoading: false, isError: false, error: null })
+    renderPageAt('/workouts?outcome=neutral')
+
+    await user.click(screen.getByTestId('outcome-filter-delete'))
+
+    expect(screen.getByTestId('location-search').textContent).toBe('')
+    expect(mockUseWorkouts).toHaveBeenLastCalledWith({ type: 'all' })
+    expect(screen.queryByRole('button', { name: /outcome filter/i })).not.toBeInTheDocument()
+  })
+
+  it('clears the filter with the Delete key on the focused chip', async () => {
+    const user = (await import('@testing-library/user-event')).default
+    mockReturn({ data: [], isLoading: false, isError: false, error: null })
+    renderPageAt('/workouts?outcome=neutral')
+
+    screen.getByRole('button', { name: /outcome filter: neutral/i }).focus()
+    await user.keyboard('{Delete}')
+
+    expect(screen.getByTestId('location-search').textContent).toBe('')
+  })
+
+  it('ignores an unknown outcome value (no filter, no chip)', () => {
+    mockReturn({ data: [], isLoading: false, isError: false, error: null })
+    renderPageAt('/workouts?outcome=side_control')
+    expect(mockUseWorkouts).toHaveBeenLastCalledWith({ type: 'all' })
+    expect(screen.queryByRole('button', { name: /outcome filter/i })).not.toBeInTheDocument()
+  })
+
+  it('keeps the type filter working while the outcome filter is active', async () => {
+    const user = (await import('@testing-library/user-event')).default
+    mockReturn({ data: [], isLoading: false, isError: false, error: null })
+    renderPageAt('/workouts?outcome=neutral')
+
+    await user.click(screen.getByRole('button', { name: /^bjj$/i }))
+
+    expect(mockUseWorkouts).toHaveBeenLastCalledWith({ type: 'bjj', outcome: 'neutral' })
   })
 })
 
