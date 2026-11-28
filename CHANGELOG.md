@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.0.0] — 2026-11-27
+## [1.0.0] — 2026-11-28
 
 First stable release of the training-records web app: a training log for
 CrossFit, functional training and Brazilian Jiu-Jitsu, with a calendar, a BJJ
@@ -59,4 +59,4 @@ dashboard and a blue-belt progression tracker.
 - CI runs lint, unit tests, a production build, the accessibility specs and the
   calendar end-to-end specs on every merge request.
 
-[1.0.0]: https://github.com/TheFoundrySports/training-records/releases/tag/v1.0.0
+[1.0.0]: https://github.com/TheFoundrySports/training-records/tree/v1.0.0
