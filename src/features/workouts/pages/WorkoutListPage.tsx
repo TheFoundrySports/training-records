@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { useNavigate, Link as LinkLike } from 'react-router'
+import { useNavigate, useSearchParams, Link as LinkLike } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   Alert,
@@ -22,12 +22,15 @@ import {
 import type { Theme } from '@mui/material/styles'
 import WhatshotIcon from '@mui/icons-material/Whatshot'
 import SelfImprovementIcon from '@mui/icons-material/SelfImprovement'
+import CloseIcon from '@mui/icons-material/Close'
 import type { SvgIconProps } from '@mui/material/SvgIcon'
 import { useWorkouts } from '../hooks/useWorkouts'
 import { ExportAllWorkoutsButton } from '../components/ExportAllWorkoutsButton'
 import { ImportWorkoutsModal } from '../components/ImportWorkoutsModal'
 import { createWorkoutsTheme, readShadcnDarkMode } from '../theme/mui-workouts-theme'
+import { parseOutcomeFilter, withoutOutcomeFilter } from '../utils/outcomeFilter'
 import { useAuth } from '@/features/auth/AuthContext'
+import { OUTCOME_LABEL } from '@/features/bjj/dashboard/components/OutcomesWidget.constants'
 import type { Workout, WorkoutType } from '../workout.types'
 
 type FilterType = 'all' | WorkoutType
@@ -243,11 +246,20 @@ export function WorkoutListPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const theme = useMemo(() => createWorkoutsTheme(readShadcnDarkMode()), [])
+  const [searchParams, setSearchParams] = useSearchParams()
   const [filter, setFilter] = useState<FilterType>('all')
   const [importModalOpen, setImportModalOpen] = useState(false)
-  const { data: workouts, isLoading, isError, error } = useWorkouts({ type: filter })
+  // A missing or unknown `outcome` param means "no filter".
+  const outcome = parseOutcomeFilter(searchParams)
+  const { data: workouts, isLoading, isError, error } = useWorkouts(
+    outcome ? { type: filter, outcome } : { type: filter },
+  )
   const { role } = useAuth()
   const isAdmin = role === 'admin'
+
+  const handleClearOutcome = () => {
+    setSearchParams(withoutOutcomeFilter(searchParams), { replace: true })
+  }
 
   return (
     <ThemeProvider theme={theme}>
@@ -276,6 +288,22 @@ export function WorkoutListPage() {
         </Stack>
 
         <TypeFilter value={filter} onChange={setFilter} />
+
+        {outcome && (
+          <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 2 }}>
+            <Typography variant="body2" color="text.secondary">
+              Roll outcome
+            </Typography>
+            <Chip
+              label={OUTCOME_LABEL[outcome]}
+              onDelete={handleClearOutcome}
+              deleteIcon={<CloseIcon data-testid="outcome-filter-delete" />}
+              aria-label={`Outcome filter: ${OUTCOME_LABEL[outcome]}`}
+              size="small"
+              variant="outlined"
+            />
+          </Stack>
+        )}
 
         {isLoading && <LoadingSkeleton />}
 
