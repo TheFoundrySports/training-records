@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
+import { MemoryRouter } from 'react-router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BeltProgressionPage } from '../pages/BeltProgressionPage'
 import type { TechniqueLearningStatus } from '../types/technique-tracking.types'
@@ -151,7 +152,13 @@ function makeQueryClient() {
 }
 
 function Wrapper({ children }: { children: ReactNode }) {
-  return <QueryClientProvider client={makeQueryClient()}>{children}</QueryClientProvider>
+  return (
+    <QueryClientProvider client={makeQueryClient()}>
+      {/* The page reads the `?category=` search param, so it needs a router
+          context. No param here: the page behaves exactly as before. */}
+      <MemoryRouter initialEntries={['/bjj/blue-belt-progression']}>{children}</MemoryRouter>
+    </QueryClientProvider>
+  )
 }
 
 // ── Fixtures ───────────────────────────────────────────────────────────────────

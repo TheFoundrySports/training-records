@@ -1,19 +1,27 @@
 'use client'
 
 import { useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router'
 import { useAuth } from '@/features/auth/AuthContext'
 import { useBeltProgression } from '../hooks/useBeltProgression'
 import { useBeltProgressionUIState } from '../hooks/useBeltProgressionUIState'
 import { useTechniqueLearningStatus } from '../hooks/useTechniqueLearningStatus'
 import { PROGRESSION_SECTIONS, TOTAL_CHECKABLE_ITEMS } from '../utils/belt-progression-sections'
 import { calculateProgress } from '../utils/calculateProgress'
+import {
+  PROGRESSION_CATEGORY_PARAM,
+  filterProgressionSections,
+  parseProgressionCategory,
+  withoutProgressionCategory,
+} from '../utils/progressionCategoryFilter'
 import { ProgressionSection } from '../components/ProgressionSection'
 import { ProgressionProgressBar } from '../components/ProgressionProgressBar'
 import { ProgressionResetButton } from '../components/ProgressionResetButton'
 import { TechniqueSuggestionPanel } from '../components/TechniqueSuggestionPanel'
 import { TechniquePracticeModal } from '../components/TechniquePracticeModal'
 import { Card, CardContent } from '@/components/ui/card'
-import { Loader2Icon } from 'lucide-react'
+import { Loader2Icon, XIcon } from 'lucide-react'
+import { categoryLabel } from '../../category-labels'
 import type { TechniqueLearningStatus } from '../types/technique-tracking.types'
 
 function BeltProgressionPage() {
@@ -27,6 +35,23 @@ function BeltProgressionPage() {
     isResetting,
   } = useBeltProgression()
   const { uiState, isLoading: uiLoading, toggleSection } = useBeltProgressionUIState()
+
+  // Category filter carried by the URL (`?category=<key>`), linked from the
+  // dashboard "Technique types" legend. A missing or unknown value means
+  // "no filter" — it is ignored silently (no crash, no empty view).
+  const [searchParams, setSearchParams] = useSearchParams()
+  const activeCategory = useMemo(
+    () => parseProgressionCategory(searchParams.get(PROGRESSION_CATEGORY_PARAM)),
+    [searchParams],
+  )
+  const activeCategoryLabel = activeCategory ? categoryLabel(activeCategory, 'es') : null
+
+  // Sections narrowed to the active category. Without a filter the static
+  // sections are rendered untouched.
+  const visibleSections = useMemo(
+    () => filterProgressionSections(PROGRESSION_SECTIONS, activeCategory),
+    [activeCategory],
+  )
 
   // Technique learning status (for practice badges)
   const { data: techniqueStatuses = [] } = useTechniqueLearningStatus(user?.id ?? '')
@@ -105,7 +130,9 @@ function BeltProgressionPage() {
     return map
   }, [expandedMap])
 
-  // Global progress
+  // Global progress — always the WHOLE belt (every checkable item of every
+  // section), not the filtered subset: it tracks belt progress, not the
+  // filtered view the user is looking at.
   const totalChecked = useMemo(() => {
     let count = 0
     for (const section of PROGRESSION_SECTIONS) {
@@ -131,6 +158,13 @@ function BeltProgressionPage() {
 
   const handlePracticeBadgeClick = (techniqueId: string, techniqueName: string) => {
     setModalState({ techniqueId, techniqueName, open: true })
+  }
+
+  const handleClearCategory = () => {
+    // `replace` rewrites the current history entry instead of pushing a new
+    // one: clearing the filter is not a navigation the user wants to undo
+    // with the back button.
+    setSearchParams(withoutProgressionCategory(searchParams), { replace: true })
   }
 
   const handleModalClose = () => {
@@ -164,6 +198,27 @@ function BeltProgressionPage() {
           </p>
         </div>
 
+        {/* Active category filter — same pattern as the technique search chips
+            (`TechniqueSearch.tsx`): `chip-filter` + `data-active` +
+            `aria-pressed`. The material-dashboard styles for those chips are
+            scoped to `.bjj-form`, so the page adds the Tailwind utilities. */}
+        {activeCategory && activeCategoryLabel ? (
+          <div className="chip-filters flex flex-wrap items-center gap-2">
+            <span className="text-sm text-muted-foreground">Filtrando por:</span>
+            <button
+              type="button"
+              className="chip-filter inline-flex items-center gap-1.5 rounded-full border border-border bg-accent px-3 py-1 text-xs font-medium text-accent-foreground"
+              data-active="true"
+              aria-pressed="true"
+              aria-label={`Quitar filtro de categoría: ${activeCategoryLabel}`}
+              onClick={handleClearCategory}
+            >
+              {activeCategoryLabel}
+              <XIcon className="size-3" aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
+
         {/* Suggestion panel */}
         <TechniqueSuggestionPanel key={user?.id ?? 'anonymous'} userId={user?.id ?? ''} />
 
@@ -190,7 +245,12 @@ function BeltProgressionPage() {
 
         {/* Sections */}
         <div className="flex flex-col gap-3">
-          {PROGRESSION_SECTIONS.map((section) => (
+          {activeCategory && visibleSections.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              No hay técnicas de esta categoría entre los requisitos del cinturón azul.
+            </p>
+          ) : null}
+          {visibleSections.map((section) => (
             <ProgressionSection
               key={section.id}
               section={section}
