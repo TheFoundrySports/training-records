@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { WorkoutChip } from './WorkoutChip'
 import { palettes } from '@/features/workouts/theme/material-tokens'
+import { contrastRatio } from '@/test-utils/color-contrast'
 import type { Workout } from '@/features/workouts/workout.types'
 
 const mockNavigate = vi.fn()
@@ -118,10 +119,10 @@ describe('WorkoutChip', () => {
       expect(screen.getByText('Planned')).toBeInTheDocument()
     })
 
-    it('applies muted/dashed style classes for future workout', () => {
+    it('applies muted fill + dashed style classes for future workout', () => {
       renderChip(makeWorkout({ performedAt: '2026-12-01T10:00:00.000Z' }))
       const btn = screen.getByRole('button')
-      expect(btn.className).toMatch(/opacity-70/)
+      expect(btn.className).toMatch(/bg-muted\/60/)
       expect(btn.className).toMatch(/border-dashed/)
     })
 
@@ -134,19 +135,19 @@ describe('WorkoutChip', () => {
   })
 
   describe('category coloring — title text (issue #100)', () => {
-    it('crossfit title uses the orange category color', () => {
+    it('crossfit title uses the darker orange category color in light mode', () => {
       renderChip(makeWorkout({ type: 'crossfit', title: 'Fran' }))
-      expect(screen.getByText('Fran')).toHaveStyle({ color: palettes.light.crossfit.main })
+      expect(screen.getByText('Fran')).toHaveStyle({ color: palettes.light.crossfit.dark })
     })
 
-    it('functional title uses the cyan category color', () => {
+    it('functional title uses the darker cyan category color in light mode', () => {
       renderChip(makeWorkout({ type: 'functional', title: 'Mobility Flow' }))
-      expect(screen.getByText('Mobility Flow')).toHaveStyle({ color: palettes.light.functional.main })
+      expect(screen.getByText('Mobility Flow')).toHaveStyle({ color: palettes.light.functional.dark })
     })
 
-    it('bjj title uses the violet category color', () => {
+    it('bjj title uses the darker violet category color in light mode', () => {
       renderChip(makeWorkout({ type: 'bjj', title: 'Guard Drills' }))
-      expect(screen.getByText('Guard Drills')).toHaveStyle({ color: palettes.light.bjj.main })
+      expect(screen.getByText('Guard Drills')).toHaveStyle({ color: palettes.light.bjj.dark })
     })
 
     it('crossfit title uses the brighter orange category color in dark mode', () => {
@@ -220,10 +221,10 @@ describe('WorkoutChip', () => {
       vi.useRealTimers()
     })
 
-    it('planned chip keeps dashed + opacity styling', () => {
+    it('planned chip keeps dashed + muted fill styling', () => {
       renderChip(makeWorkout({ type: 'bjj', performedAt: '2026-12-01T10:00:00.000Z' }))
       const btn = screen.getByRole('button')
-      expect(btn.className).toMatch(/opacity-70/)
+      expect(btn.className).toMatch(/bg-muted\/60/)
       expect(btn.className).toMatch(/border-dashed/)
     })
 
@@ -235,7 +236,7 @@ describe('WorkoutChip', () => {
 
     it('planned chip title still shows category color', () => {
       renderChip(makeWorkout({ type: 'bjj', title: 'Drill', performedAt: '2026-12-01T10:00:00.000Z' }))
-      expect(screen.getByText('Drill')).toHaveStyle({ color: palettes.light.bjj.main })
+      expect(screen.getByText('Drill')).toHaveStyle({ color: palettes.light.bjj.dark })
     })
 
     it('planned chip type badge still shows category color', () => {
@@ -249,6 +250,44 @@ describe('WorkoutChip', () => {
       renderChip(makeWorkout({ type: 'crossfit', performedAt: '2026-12-01T10:00:00.000Z' }))
       const btn = screen.getByRole('button')
       expect(btn).toHaveStyle({ borderColor: palettes.dark.crossfit.main })
+    })
+  })
+
+  describe('WCAG AA contrast on the calendar backdrop (issue #114)', () => {
+    // The chip renders on the calendar grid, whose backdrop is the `--border`
+    // token: #e5e5e5 in light mode, and white at 10% over the #252525 page
+    // background (#3b3b3b) in dark mode — src/index.css.
+    const BACKDROP = { light: '#e5e5e5', dark: '#3b3b3b' } as const
+    const CATEGORIES = ['crossfit', 'functional', 'bjj'] as const
+
+    for (const category of CATEGORIES) {
+      it(`light ${category} title clears 4.5:1 on the calendar backdrop`, () => {
+        renderChip(makeWorkout({ type: category, title: 'Contrast Probe' }))
+        const color = getComputedStyle(screen.getByText('Contrast Probe')).color
+        expect(contrastRatio(color, BACKDROP.light)).toBeGreaterThanOrEqual(4.5)
+      })
+
+      it(`dark ${category} title clears 4.5:1 on the calendar backdrop`, () => {
+        document.documentElement.classList.add('dark')
+        renderChip(makeWorkout({ type: category, title: 'Contrast Probe' }))
+        const color = getComputedStyle(screen.getByText('Contrast Probe')).color
+        expect(contrastRatio(color, BACKDROP.dark)).toBeGreaterThanOrEqual(4.5)
+      })
+    }
+
+    it('planned chip title clears 4.5:1 on the calendar backdrop', () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date(2026, 0, 1))
+      renderChip(
+        makeWorkout({
+          type: 'functional',
+          title: 'Contrast Probe',
+          performedAt: '2026-12-01T10:00:00.000Z',
+        }),
+      )
+      const color = getComputedStyle(screen.getByText('Contrast Probe')).color
+      expect(contrastRatio(color, BACKDROP.light)).toBeGreaterThanOrEqual(4.5)
+      vi.useRealTimers()
     })
   })
 })
