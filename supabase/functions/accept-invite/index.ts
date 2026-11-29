@@ -1,4 +1,11 @@
 // @ts-nocheck — Deno global types not available in editor
+/**
+ * accept-invite Edge Function
+ *
+ * Accepts an invitation: creates the user (or updates the password of an
+ * existing one) and marks the invitation as accepted.
+ */
+
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
 const corsHeaders = {
@@ -20,9 +27,19 @@ function jsonResponse(data: unknown, status = 200) {
   })
 }
 
-// ── Main handler ─────────────────────────────────────────────────────────────
+// Create supabase admin client - allows injection for testing
+function createSupabaseAdmin(supabaseUrl: string, serviceRoleKey: string) {
+  // Allow test injection
+  // @ts-ignore
+  if (typeof globalThis.__TEST_SUPABASE__ !== 'undefined') {
+    // @ts-ignore
+    return globalThis.__TEST_SUPABASE__
+  }
+  return createClient(supabaseUrl, serviceRoleKey)
+}
 
-Deno.serve(async (req) => {
+// Handler function for testing - exported as default
+export default async function handler(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders })
   }
@@ -31,10 +48,15 @@ Deno.serve(async (req) => {
     return errorResponse('METHOD_NOT_ALLOWED', `Method ${req.method} not allowed`, 405)
   }
 
-  const supabaseUrl = Deno.env.get('SUPABASE_URL')!
-  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+  const supabaseUrl = Deno.env.get('SUPABASE_URL')
+  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
 
-  const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey)
+  if (!supabaseUrl || !serviceRoleKey) {
+    console.error('Missing required environment variables: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY')
+    return errorResponse('INTERNAL_ERROR', 'Server configuration error', 500)
+  }
+
+  const supabaseAdmin = createSupabaseAdmin(supabaseUrl, serviceRoleKey)
 
   // Parse body
   let token: string
@@ -74,11 +96,31 @@ Deno.serve(async (req) => {
   let userId: string
 
   if (existingUser) {
-    // Update existing user's password
-    const { data: updatedUser, error: updateError } = await supabaseAdmin.auth.admin.updateUserById(existingUser.id, {
-      password,
-      user_metadata: { role: 'athlete' },
-    })
+    // The database is the source of truth for the role (see
+    // supabase/migrations/20261129000000_profiles_rls_hardening.sql), so read it
+    // instead of trusting the JWT claim, and never demote an admin who accepts
+    // an invitation.
+    const { data: profile } = await supabaseAdmin
+      .from('profiles')
+      .select('role')
+      .eq('id', existingUser.id)
+      .maybeSingle()
+
+    const role: 'athlete' | 'admin' = profile?.role === 'admin' ? 'admin' : 'athlete'
+
+    // The role first in the database, then in the JWT claim, which is only a
+    // mirror of it.
+    await supabaseAdmin.from('profiles').update({ role }).eq('id', existingUser.id)
+
+    // Update existing user's password. The metadata is preserved: only the
+    // role is set, accepting an invitation must not wipe the other keys.
+    const { data: updatedUser, error: updateError } = await supabaseAdmin.auth.admin.updateUserById(
+      existingUser.id,
+      {
+        password,
+        user_metadata: { ...(existingUser.user_metadata ?? {}), role },
+      },
+    )
     if (updateError) {
       return errorResponse('PASSWORD_UPDATE_FAILED', updateError.message, 500)
     }
@@ -109,4 +151,11 @@ Deno.serve(async (req) => {
   }
 
   return jsonResponse({ success: true, user_id: userId })
-})
+}
+
+// Only start server if this is the main module
+if (typeof Deno !== 'undefined' && Deno.serve) {
+  Deno.serve(async (req) => {
+    return handler(req)
+  })
+}

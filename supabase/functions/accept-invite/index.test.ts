@@ -7,31 +7,77 @@
  *   deno test --allow-all index.test.ts
  */
 
-import { assertEquals } from 'https://deno.land/std@0.208.0/assert/mod.ts'
+import { assertEquals, assertExists } from 'https://deno.land/std@0.208.0/assert/mod.ts'
+import handler from './index.ts'
+
+// ── Types for mock ─────────────────────────────────────────────────────────────
+
+interface MockInvitation {
+  id: string
+  email: string
+  status: string
+  expires_at: string
+}
+
+interface MockUser {
+  id: string
+  email: string
+  user_metadata: Record<string, unknown>
+}
+
+interface MockOptions {
+  invitation?: MockInvitation | null
+  invitationError?: boolean
+  existingUser?: MockUser | null
+  profileRole?: 'athlete' | 'admin' | null
+  updateError?: boolean
+  createError?: boolean
+}
 
 // ── Mock factory ─────────────────────────────────────────────────────────────
 
-function makeMockSupabase(opts: {
-  userId?: string
-  authError?: boolean
-  invitationId?: string | null
-  invitationError?: boolean
-  updateError?: boolean
-}) {
+function makeMockSupabase(opts: MockOptions = {}) {
   const {
-    userId = 'user-123',
-    authError = false,
-    invitationId = 'invitation-abc',
+    invitation = {
+      id: 'invitation-abc',
+      email: 'invited@example.com',
+      status: 'pending',
+      expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    },
     invitationError = false,
+    existingUser = null,
+    profileRole = 'athlete',
     updateError = false,
+    createError = false,
   } = opts
 
-  return {
+  const calls = {
+    updateUserById: [] as Array<{ id: string; payload: Record<string, unknown> }>,
+    createUser: [] as Array<Record<string, unknown>>,
+    updateProfiles: [] as Array<{ role: string }>,
+  }
+
+  const client = {
     auth: {
-      getUser: () =>
-        authError
-          ? Promise.resolve({ data: { user: null }, error: { message: 'invalid token' } })
-          : Promise.resolve({ data: { user: { id: userId, email: 'user@example.com' } }, error: null }),
+      admin: {
+        listUsers: () =>
+          Promise.resolve({
+            data: { users: existingUser ? [existingUser] : [] },
+            error: null,
+          }),
+        updateUserById: (id: string, payload: Record<string, unknown>) => {
+          calls.updateUserById.push({ id, payload })
+          return updateError
+            ? Promise.resolve({ data: null, error: { message: 'update failed' } })
+            : Promise.resolve({ data: { id }, error: null })
+        },
+        createUser: (payload: Record<string, unknown>) => {
+          calls.createUser.push(payload)
+          return createError
+            ? Promise.resolve({ data: null, error: { message: 'create failed' } })
+            : Promise.resolve({ data: { id: 'new-user-abc' }, error: null })
+        },
+      },
     },
     from: (table: string) => {
       if (table === 'invitations') {
@@ -42,22 +88,42 @@ function makeMockSupabase(opts: {
                 single: () =>
                   invitationError
                     ? Promise.resolve({ data: null, error: { message: 'query failed' } })
-                    : Promise.resolve({ data: invitationId ? { id: invitationId } : null, error: null }),
+                    : Promise.resolve({ data: invitation, error: null }),
               }),
             }),
           }),
           update: () => ({
-            eq: () =>
-              updateError
-                ? Promise.resolve({ data: null, error: { message: 'update failed' } })
-                : Promise.resolve({ data: null, error: null }),
+            eq: () => Promise.resolve({ data: null, error: null }),
+          }),
+        }
+      }
+      if (table === 'profiles') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: () =>
+                Promise.resolve({
+                  data: profileRole ? { id: 'user-123', role: profileRole } : null,
+                  error: null,
+                }),
+            }),
+          }),
+          update: (values: { role: string }) => ({
+            eq: () => {
+              calls.updateProfiles.push(values)
+              return Promise.resolve({ data: null, error: null })
+            },
           }),
         }
       }
       return {}
     },
   }
+
+  return { client, calls }
 }
+
+// ── Environment stub ─────────────────────────────────────────────────────────
 
 function stubEnv() {
   const original = Deno.env.get.bind(Deno.env)
@@ -73,46 +139,210 @@ function restoreEnv() {
   Deno.env.get = Deno.env.get.bind(Deno.env)
 }
 
-// ── Tests ─────────────────────────────────────────────────────────────────────
+function makeRequest(body: Record<string, unknown>) {
+  return new Request('http://localhost/functions/v1/accept-invite', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
 
-Deno.test('accept-invite: returns warning when no matching invitation', async () => {
+// ── Tests ──────────────────────────────────────────────────────────────────────
+
+Deno.test('accept-invite: keeps the other metadata of an existing user', async () => {
   stubEnv()
   try {
-    const mockSupabase = makeMockSupabase({ invitationId: null })
-    const req = new Request('http://localhost/accept-invite', {
-      method: 'POST',
-      headers: { Authorization: 'Bearer valid-token' },
+    const { client, calls } = makeMockSupabase({
+      existingUser: {
+        id: 'user-123',
+        email: 'invited@example.com',
+        user_metadata: { role: 'admin', first_name: 'Ada', onboarding_step: 2 },
+      },
     })
-    const { default: handler } = await import('./index.ts')
-    const resp = await handler(req)
+    // @ts-ignore - module-level injection for testing
+    globalThis.__TEST_SUPABASE__ = client
+
+    const resp = await handler(makeRequest({ token: 'valid-token', password: 'SecurePass123!' }))
 
     assertEquals(resp.status, 200)
     const body = await resp.json()
     assertEquals(body.success, true)
-    assertEquals(body.marked, false)
-    assertEquals(body.warning, 'No pending invitation found for this session')
+    assertEquals(body.user_id, 'user-123')
+
+    assertEquals(calls.updateUserById.length, 1)
+    assertEquals(calls.updateUserById[0].id, 'user-123')
+    assertEquals(calls.updateUserById[0].payload.password, 'SecurePass123!')
+    assertEquals(calls.updateUserById[0].payload.user_metadata, {
+      role: 'athlete',
+      first_name: 'Ada',
+      onboarding_step: 2,
+    })
   } finally {
+    // @ts-ignore - module-level injection for testing
+    delete globalThis.__TEST_SUPABASE__
     restoreEnv()
   }
 })
 
-Deno.test('accept-invite: success path returns invitation_id', async () => {
+Deno.test('accept-invite: sets the role on an existing user without metadata', async () => {
   stubEnv()
   try {
-    const mockSupabase = makeMockSupabase({ invitationId: 'invitation-xyz' })
-    const req = new Request('http://localhost/accept-invite', {
-      method: 'POST',
-      headers: { Authorization: 'Bearer valid-token' },
+    const { client, calls } = makeMockSupabase({
+      existingUser: {
+        id: 'user-123',
+        email: 'invited@example.com',
+        user_metadata: {},
+      },
     })
-    const { default: handler } = await import('./index.ts')
-    const resp = await handler(req)
+    // @ts-ignore - module-level injection for testing
+    globalThis.__TEST_SUPABASE__ = client
+
+    const resp = await handler(makeRequest({ token: 'valid-token', password: 'SecurePass123!' }))
+
+    assertEquals(resp.status, 200)
+    assertEquals(calls.updateUserById[0].payload.user_metadata, { role: 'athlete' })
+  } finally {
+    // @ts-ignore - module-level injection for testing
+    delete globalThis.__TEST_SUPABASE__
+    restoreEnv()
+  }
+})
+
+Deno.test('accept-invite: never demotes an admin who accepts an invitation', async () => {
+  stubEnv()
+  try {
+    const { client, calls } = makeMockSupabase({
+      existingUser: {
+        id: 'user-123',
+        email: 'invited@example.com',
+        user_metadata: { role: 'admin' },
+      },
+      profileRole: 'admin',
+    })
+    // @ts-ignore - module-level injection for testing
+    globalThis.__TEST_SUPABASE__ = client
+
+    const resp = await handler(makeRequest({ token: 'valid-token', password: 'SecurePass123!' }))
+
+    assertEquals(resp.status, 200)
+    // The role comes from the database and is written there first.
+    assertEquals(calls.updateProfiles.length, 1)
+    assertEquals(calls.updateProfiles[0].role, 'admin')
+    assertEquals(calls.updateUserById[0].payload.user_metadata, { role: 'admin' })
+  } finally {
+    // @ts-ignore - module-level injection for testing
+    delete globalThis.__TEST_SUPABASE__
+    restoreEnv()
+  }
+})
+
+Deno.test('accept-invite: creates a new user with the athlete role', async () => {
+  stubEnv()
+  try {
+    const { client, calls } = makeMockSupabase({})
+    // @ts-ignore - module-level injection for testing
+    globalThis.__TEST_SUPABASE__ = client
+
+    const resp = await handler(makeRequest({ token: 'valid-token', password: 'SecurePass123!' }))
 
     assertEquals(resp.status, 200)
     const body = await resp.json()
     assertEquals(body.success, true)
-    assertEquals(body.marked, true)
-    assertEquals(body.invitation_id, 'invitation-xyz')
+    assertExists(body.user_id)
+
+    assertEquals(calls.createUser.length, 1)
+    assertEquals(calls.createUser[0].email, 'invited@example.com')
+    assertEquals(calls.createUser[0].user_metadata, { role: 'athlete' })
+    assertEquals(calls.updateUserById.length, 0)
   } finally {
+    // @ts-ignore - module-level injection for testing
+    delete globalThis.__TEST_SUPABASE__
+    restoreEnv()
+  }
+})
+
+Deno.test('accept-invite: rejects an invalid invitation token', async () => {
+  stubEnv()
+  try {
+    const { client, calls } = makeMockSupabase({ invitation: null })
+    // @ts-ignore - module-level injection for testing
+    globalThis.__TEST_SUPABASE__ = client
+
+    const resp = await handler(makeRequest({ token: 'unknown-token', password: 'SecurePass123!' }))
+
+    assertEquals(resp.status, 400)
+    const body = await resp.json()
+    assertEquals(body.error.code, 'INVALID_TOKEN')
+    assertEquals(calls.createUser.length, 0)
+  } finally {
+    // @ts-ignore - module-level injection for testing
+    delete globalThis.__TEST_SUPABASE__
+    restoreEnv()
+  }
+})
+
+Deno.test('accept-invite: rejects an expired invitation token', async () => {
+  stubEnv()
+  try {
+    const { client } = makeMockSupabase({
+      invitation: {
+        id: 'invitation-abc',
+        email: 'invited@example.com',
+        status: 'pending',
+        expires_at: new Date(Date.now() - 60 * 1000).toISOString(),
+      },
+    })
+    // @ts-ignore - module-level injection for testing
+    globalThis.__TEST_SUPABASE__ = client
+
+    const resp = await handler(makeRequest({ token: 'expired-token', password: 'SecurePass123!' }))
+
+    assertEquals(resp.status, 400)
+    const body = await resp.json()
+    assertEquals(body.error.code, 'TOKEN_EXPIRED')
+  } finally {
+    // @ts-ignore - module-level injection for testing
+    delete globalThis.__TEST_SUPABASE__
+    restoreEnv()
+  }
+})
+
+Deno.test('accept-invite: rejects a request without token and password', async () => {
+  stubEnv()
+  try {
+    const { client } = makeMockSupabase({})
+    // @ts-ignore - module-level injection for testing
+    globalThis.__TEST_SUPABASE__ = client
+
+    const resp = await handler(makeRequest({}))
+
+    assertEquals(resp.status, 400)
+    const body = await resp.json()
+    assertEquals(body.error.code, 'BAD_REQUEST')
+  } finally {
+    // @ts-ignore - module-level injection for testing
+    delete globalThis.__TEST_SUPABASE__
+    restoreEnv()
+  }
+})
+
+Deno.test('accept-invite: rejects a request that is not a POST', async () => {
+  stubEnv()
+  try {
+    const { client } = makeMockSupabase({})
+    // @ts-ignore - module-level injection for testing
+    globalThis.__TEST_SUPABASE__ = client
+
+    const resp = await handler(
+      new Request('http://localhost/functions/v1/accept-invite', { method: 'GET' }),
+    )
+
+    assertEquals(resp.status, 405)
+    const body = await resp.json()
+    assertEquals(body.error.code, 'METHOD_NOT_ALLOWED')
+  } finally {
+    // @ts-ignore - module-level injection for testing
+    delete globalThis.__TEST_SUPABASE__
     restoreEnv()
   }
 })
