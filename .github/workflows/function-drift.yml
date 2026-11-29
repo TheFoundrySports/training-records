@@ -1,0 +1,115 @@
+name: Function Drift
+
+# Fails when the functions deployed on the hosted Supabase project drift from the
+# function directories in supabase/functions.
+#
+# Required repository secrets:
+#   SUPABASE_ACCESS_TOKEN — a Supabase personal access token (sbp_…), sent as the
+#                           bearer token of the Management API request.
+#   SUPABASE_PROJECT_ID   — the ref of the hosted project (the `ref` in
+#                           https://supabase.com/dashboard/project/<ref>).
+#
+# When either secret is missing the job prints a visible warning and exits 0:
+# secrets cannot be read in a job-level `if:` expression, so the check happens
+# inside the step.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  function-drift:
+    name: Edge Function drift
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.102.0
+
+      - name: Compare deployed functions with supabase/functions
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${SUPABASE_ACCESS_TOKEN:-}" ] || [ -z "${SUPABASE_PROJECT_ID:-}" ]; then
+            echo "::warning title=Function drift check skipped::SUPABASE_ACCESS_TOKEN and SUPABASE_PROJECT_ID are not configured as repository secrets, so the drift check is skipped."
+            exit 0
+          fi
+
+          # ── Functions in the repo ───────────────────────────────────────────
+          # A function is a directory under supabase/functions with an index.ts.
+          # Directories starting with "_" hold shared code, not a function.
+          local_functions=""
+          for dir in supabase/functions/*/; do
+            name="$(basename "$dir")"
+            case "$name" in
+              _*) continue ;;
+            esac
+            [ -f "${dir}index.ts" ] || continue
+            local_functions="${local_functions}${name}"$'\n'
+          done
+
+          if [ -z "${local_functions}" ]; then
+            echo "::error title=Function drift::No function directories found under supabase/functions."
+            exit 1
+          fi
+
+          # ── Functions deployed on the project ───────────────────────────────
+          # The Management API is the primary source: the CLI rejects a
+          # --project-ref that contains digits ("Invalid project ref format").
+          read_functions() {
+            jq -r 'if type == "array" then .[] else (.functions // [])[] end | (.name // .slug // empty)'
+          }
+
+          if response="$(curl --fail --silent --show-error \
+                --header "Authorization: Bearer ${SUPABASE_ACCESS_TOKEN}" \
+                "https://api.supabase.com/v1/projects/${SUPABASE_PROJECT_ID}/functions")"; then
+            deployed_functions="$(printf '%s' "$response" | read_functions)"
+          else
+            echo "::warning::The Management API could not be reached, falling back to the Supabase CLI."
+            # The CLI reads the linked project from supabase/.temp/project-ref.
+            mkdir -p supabase/.temp
+            printf '%s\n' "${SUPABASE_PROJECT_ID}" > supabase/.temp/project-ref
+            if response="$(supabase functions list --output json 2>/dev/null)"; then
+              deployed_functions="$(printf '%s' "$response" | read_functions)"
+            else
+              echo "::error title=Function drift::Could not list the deployed functions of project ${SUPABASE_PROJECT_ID}."
+              exit 1
+            fi
+          fi
+
+          # ── Compare ─────────────────────────────────────────────────────────
+          local_list="$(printf '%s' "$local_functions" | sed '/^$/d' | sort -u)"
+          deployed_list="$(printf '%s' "$deployed_functions" | sed '/^$/d' | sort -u)"
+
+          missing="$(comm -23 <(printf '%s\n' "$local_list") <(printf '%s\n' "$deployed_list"))"
+          extra="$(comm -13 <(printf '%s\n' "$local_list") <(printf '%s\n' "$deployed_list"))"
+
+          if [ -n "${missing}" ] || [ -n "${extra}" ]; then
+            echo "::error title=Edge Function drift::The deployed functions do not match supabase/functions."
+            if [ -n "${missing}" ]; then
+              echo ""
+              echo "In the repo but not deployed:"
+              printf '%s\n' "${missing}" | sed 's/^/  - /'
+            fi
+            if [ -n "${extra}" ]; then
+              echo ""
+              echo "Deployed but not in the repo:"
+              printf '%s\n' "${extra}" | sed 's/^/  - /'
+            fi
+            echo ""
+            echo "Deploy the missing functions with: ./scripts/deploy-functions.sh"
+            exit 1
+          fi
+
+          echo "All $(printf '%s\n' "$local_list" | wc -l | tr -d ' ') functions in supabase/functions are deployed."
