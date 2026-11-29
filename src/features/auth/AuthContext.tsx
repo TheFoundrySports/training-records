@@ -22,25 +22,34 @@ function toUserRole(value: unknown): UserRole | null {
   return value === 'athlete' || value === 'admin' ? value : null
 }
 
+interface RoleLookup {
+  role: UserRole | null
+  /** False when the lookup failed: the caller decides whether to keep what it has. */
+  ok: boolean
+}
+
 /**
  * Resolves the role of the signed-in user from the database.
  *
  * `public.current_user_role()` is the single source of truth for the role:
  * the JWT claim (`user_metadata.role`) is not read anymore.
  */
-async function fetchCurrentUserRole(): Promise<UserRole | null> {
+async function fetchCurrentUserRole(): Promise<RoleLookup> {
   try {
     const { data, error } = await supabase.rpc('current_user_role')
     if (error) {
       console.error('Could not resolve the user role from the database:', error.message)
-      return null
+      return { role: null, ok: false }
     }
-    return toUserRole(data as unknown)
+    return { role: toUserRole(data as unknown), ok: true }
   } catch (error) {
     console.error('Could not resolve the user role from the database:', error)
-    return null
+    return { role: null, ok: false }
   }
 }
+
+/** A transient failure must not cost the user their role until the next token refresh. */
+const RETRY_DELAY_MS = 250
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
@@ -52,8 +61,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let isMounted = true
     let pendingLookup: ReturnType<typeof setTimeout> | undefined
+    let pendingRetry: ReturnType<typeof setTimeout> | undefined
     let latestLookup = 0
     let authEvents = 0
+
+    const applyRole = (nextRole: UserRole | null) => {
+      roleRef.current = nextRole
+      setRole(nextRole)
+    }
 
     const applySession = async (nextSession: Session | null) => {
       const lookupId = ++latestLookup
@@ -82,15 +97,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // until then, so no consumer mistakes "not resolved yet" for "not admin".
       if (roleRef.current === null) setIsLoading(true)
 
-      const nextRole = await fetchCurrentUserRole()
+      let lookup = await fetchCurrentUserRole()
+
+      // One retry: a transient network error must not leave the user without a
+      // role until the next token refresh.
+      if (!lookup.ok && isMounted && lookupId === latestLookup) {
+        await new Promise<void>((resolve) => {
+          pendingRetry = setTimeout(resolve, RETRY_DELAY_MS)
+        })
+        pendingRetry = undefined
+        if (isMounted && lookupId === latestLookup) {
+          lookup = await fetchCurrentUserRole()
+        }
+      }
 
       // A newer session (or a newer lookup) already won: drop this answer.
       if (!isMounted || lookupId !== latestLookup) return
 
-      roleRef.current = nextRole
+      applyRole(lookup.role)
       setSession(nextSession)
-      setRole(nextRole)
       setIsLoading(false)
+    }
+
+    // The database decides the role, so a promotion or a demotion must not wait
+    // for the access token to expire: re-read it when the window comes back.
+    const refreshRole = async () => {
+      const lookupId = latestLookup
+      const lookup = await fetchCurrentUserRole()
+      // A session change happened meanwhile, or the lookup failed: keep what
+      // we have rather than dropping the role on a transient error.
+      if (!isMounted || !lookup.ok || lookupId !== latestLookup) return
+      applyRole(lookup.role)
+    }
+
+    const onFocus = () => {
+      void refreshRole()
     }
 
     // Get initial session
@@ -118,9 +159,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }, 0)
     })
 
+    window.addEventListener('focus', onFocus)
+
     return () => {
       isMounted = false
       if (pendingLookup !== undefined) clearTimeout(pendingLookup)
+      if (pendingRetry !== undefined) clearTimeout(pendingRetry)
+      window.removeEventListener('focus', onFocus)
       subscription.unsubscribe()
     }
   }, [])

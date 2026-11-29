@@ -143,6 +143,57 @@ describe('AuthProvider', () => {
     expect(consoleError).toHaveBeenCalled()
   })
 
+  it('re-reads the role when the window regains focus', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: makeSession() } })
+    mockRpc.mockResolvedValue({ data: 'admin', error: null })
+
+    const { state } = await renderAuth()
+    await waitFor(() => expect(state.current?.isLoading).toBe(false))
+    expect(mockRpc).toHaveBeenCalledTimes(1)
+    expect(state.current?.role).toBe('admin')
+
+    // The database decides: a demotion must not wait for the token to expire.
+    mockRpc.mockResolvedValue({ data: 'athlete', error: null })
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
+
+    await waitFor(() => expect(mockRpc).toHaveBeenCalledTimes(2))
+    expect(state.current?.role).toBe('athlete')
+  })
+
+  it('keeps the role it has when the focus refresh fails', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockGetSession.mockResolvedValue({ data: { session: makeSession() } })
+    mockRpc.mockResolvedValue({ data: 'admin', error: null })
+
+    const { state } = await renderAuth()
+    await waitFor(() => expect(state.current?.isLoading).toBe(false))
+    expect(state.current?.role).toBe('admin')
+
+    mockRpc.mockResolvedValue({ data: null, error: { message: 'network down' } })
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
+
+    await waitFor(() => expect(mockRpc).toHaveBeenCalledTimes(2))
+    expect(state.current?.role).toBe('admin')
+    expect(consoleError).toHaveBeenCalled()
+  })
+
+  it('retries the role lookup when the first attempt fails', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockGetSession.mockResolvedValue({ data: { session: makeSession() } })
+    mockRpc.mockResolvedValueOnce({ data: null, error: { message: 'network down' } })
+    mockRpc.mockResolvedValueOnce({ data: 'athlete', error: null })
+
+    const { state } = await renderAuth()
+
+    await waitFor(() => expect(mockRpc).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(state.current?.role).toBe('athlete'))
+    expect(consoleError).toHaveBeenCalled()
+  })
+
   it('does not look the role up without a session', async () => {
     const { state } = await renderAuth()
 

@@ -100,6 +100,20 @@ Deno.serve(async (req) => {
   }
 
   // Step 1: Update profiles.role
+  // The rollback value is the role the database holds right now, not the JWT
+  // claim: the database is the source of truth and the claim can be stale.
+  const { data: previousProfile, error: previousProfileError } = await supabaseAdmin
+    .from('profiles')
+    .select('role')
+    .eq('id', userId)
+    .maybeSingle()
+
+  if (previousProfileError) {
+    return errorResponse('INTERNAL_ERROR', 'Failed to read the current profiles.role', 500)
+  }
+
+  const previousRole: 'athlete' | 'admin' = previousProfile?.role === 'admin' ? 'admin' : 'athlete'
+
   const { error: profileError } = await supabaseAdmin
     .from('profiles')
     .update({ role })
@@ -116,11 +130,10 @@ Deno.serve(async (req) => {
   })
 
   if (metaError) {
-    // Rollback: revert profiles.role
-    const currentRole = currentMetadata.role as string | undefined
+    // Rollback: revert profiles.role to the role it had in the database
     await supabaseAdmin
       .from('profiles')
-      .update({ role: currentRole ?? 'athlete' })
+      .update({ role: previousRole })
       .eq('id', userId)
 
     return errorResponse('INTERNAL_ERROR', 'Failed to update user_metadata, rolled back profiles.role', 500)

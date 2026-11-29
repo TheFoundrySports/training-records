@@ -110,7 +110,14 @@ export default async function handler(req: Request): Promise<Response> {
 
     // The role first in the database, then in the JWT claim, which is only a
     // mirror of it.
-    await supabaseAdmin.from('profiles').update({ role }).eq('id', existingUser.id)
+    const { error: roleError } = await supabaseAdmin
+      .from('profiles')
+      .update({ role })
+      .eq('id', existingUser.id)
+
+    if (roleError) {
+      return errorResponse('ROLE_UPDATE_FAILED', roleError.message, 500)
+    }
 
     // Update existing user's password. The metadata is preserved: only the
     // role is set, accepting an invitation must not wipe the other keys.

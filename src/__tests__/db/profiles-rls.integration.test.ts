@@ -153,8 +153,37 @@ describe.skipIf(!stackIsUp)('profiles RLS (issue #120)', () => {
     })
     const rows = await response.json()
 
-    expect(rows.length).toBeGreaterThan(1)
+    // Compared with the service-role count, so the test does not depend on the
+    // rows the other cases leave behind.
+    const total = (await (
+      await fetch(`${SUPABASE_URL}/rest/v1/profiles?select=id`, { headers: restHeaders(SERVICE_KEY) })
+    ).json()) as unknown[]
+
+    expect(rows.length).toBe(total.length)
     expect(rows.some((row: { id: string }) => row.id === admin.id)).toBe(true)
+  })
+
+  it('leaves no write privilege on profiles for the client roles', async () => {
+    const email = uniqueEmail('rls-athlete')
+    const athlete = await createUser(email, 'athlete')
+    const token = await login(email)
+
+    const attempts: Array<[string, string, unknown]> = [
+      ['PATCH', `${SUPABASE_URL}/rest/v1/profiles?id=eq.${athlete.id}`, { role: 'admin' }],
+      ['POST', `${SUPABASE_URL}/rest/v1/profiles`, { id: athlete.id, role: 'admin' }],
+      ['DELETE', `${SUPABASE_URL}/rest/v1/profiles?id=eq.${athlete.id}`, undefined],
+    ]
+
+    for (const [method, url, body] of attempts) {
+      const response = await fetch(url, {
+        method,
+        headers: restHeaders(token),
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      })
+      expect(response.status, `${method} must be rejected`).toBe(403)
+    }
+
+    expect(await readProfileRole(athlete.id)).toBe('athlete')
   })
 
   it('resolves the caller role through current_user_role()', async () => {
