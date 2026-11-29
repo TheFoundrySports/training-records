@@ -8,12 +8,16 @@ import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card'
 import { useCreateUser } from '../hooks/useCreateUser'
 import { useCreateInvite } from '../hooks/useCreateInvite'
+import { validateCreateUserPassword } from '../lib/password-rules'
 
-const emailSchema = z.object({
+// The password rules are applied when the admin submits "Create User" (see
+// `validateCreateUserPassword`), so the "Send Invite" flow stays independent of them.
+const createUserFormSchema = z.object({
   email: z.string().email('Invalid email address'),
+  password: z.string(),
 })
 
-type EmailFormData = z.infer<typeof emailSchema>
+type CreateUserFormData = z.infer<typeof createUserFormSchema>
 
 export function CreateUserPage() {
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
@@ -26,16 +30,26 @@ export function CreateUserPage() {
     register,
     handleSubmit,
     reset,
+    setError,
     formState: { errors },
-  } = useForm<EmailFormData>({
-    resolver: zodResolver(emailSchema),
+  } = useForm<CreateUserFormData>({
+    resolver: zodResolver(createUserFormSchema),
   })
 
-  async function handleCreateUser(data: EmailFormData) {
+  async function handleCreateUser(data: CreateUserFormData) {
     setSuccessMessage(null)
     setInviteUrl(null)
+
+    const validation = validateCreateUserPassword(data.password)
+    if (!validation.valid) {
+      setError('password', {
+        message: validation.message ?? 'Password does not meet the requirements',
+      })
+      return
+    }
+
     try {
-      const result = await createUser({ email: data.email })
+      const result = await createUser({ email: data.email, password: data.password })
       if (result) {
         setSuccessMessage(`User created successfully (ID: ${result.user_id})`)
         reset()
@@ -45,7 +59,7 @@ export function CreateUserPage() {
     }
   }
 
-  async function handleSendInvite(data: EmailFormData) {
+  async function handleSendInvite(data: CreateUserFormData) {
     setSuccessMessage(null)
     setInviteUrl(null)
     try {
@@ -85,6 +99,22 @@ export function CreateUserPage() {
               />
               {errors.email && (
                 <p className="text-sm text-destructive">{errors.email.message}</p>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="password">Password</Label>
+              <Input
+                id="password"
+                type="password"
+                autoComplete="new-password"
+                {...register('password')}
+              />
+              <p className="text-xs text-muted-foreground">
+                8+ characters with an uppercase letter, a lowercase letter, a number and a symbol
+              </p>
+              {errors.password && (
+                <p className="text-sm text-destructive">{errors.password.message}</p>
               )}
             </div>
 

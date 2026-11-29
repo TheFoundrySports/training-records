@@ -55,6 +55,9 @@ function renderPage(queryClient: QueryClient) {
   return render(<CreateUserPage />, { wrapper: Wrapper })
 }
 
+/** A password that satisfies the server rules: 8+ chars, upper, lower, digit, symbol. */
+const VALID_PASSWORD = 'Password1!'
+
 // ── Tests ──────────────────────────────────────────────────────────────────────
 
 describe('CreateUserPage', () => {
@@ -68,24 +71,46 @@ describe('CreateUserPage', () => {
     expect(screen.getByLabelText(/email/i)).toBeInTheDocument()
   })
 
+  it('renders password input field', () => {
+    renderPage(makeQueryClient())
+    expect(screen.getByLabelText(/password/i)).toBeInTheDocument()
+  })
+
   it('renders Create User and Send Invite buttons', () => {
     renderPage(makeQueryClient())
     expect(screen.getByRole('button', { name: /create user/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /send invite/i })).toBeInTheDocument()
   })
 
-  it('calls createUser with email when Create User button is clicked', async () => {
+  it('calls createUser with email and password when Create User button is clicked', async () => {
     const user = (await import('@testing-library/user-event')).default
     mockCreateUser.mockResolvedValueOnce({ success: true, user_id: 'new-user' })
 
     const { getByLabelText, getByRole } = renderPage(makeQueryClient())
 
     await user.type(getByLabelText(/email/i), 'newuser@example.com')
+    await user.type(getByLabelText(/password/i), VALID_PASSWORD)
     await user.click(getByRole('button', { name: /create user/i }))
 
     await waitFor(() => {
-      expect(mockCreateUser).toHaveBeenCalledWith({ email: 'newuser@example.com' })
+      expect(mockCreateUser).toHaveBeenCalledWith({
+        email: 'newuser@example.com',
+        password: VALID_PASSWORD,
+      })
     })
+  })
+
+  it('does not create the user when the password does not meet the rules', async () => {
+    const user = (await import('@testing-library/user-event')).default
+
+    const { getByLabelText, getByRole, findByText } = renderPage(makeQueryClient())
+
+    await user.type(getByLabelText(/email/i), 'newuser@example.com')
+    await user.type(getByLabelText(/password/i), 'weak')
+    await user.click(getByRole('button', { name: /create user/i }))
+
+    expect(await findByText(/at least 8 characters/i)).toBeInTheDocument()
+    expect(mockCreateUser).not.toHaveBeenCalled()
   })
 
   it('calls createInvite with email when Send Invite button is clicked', async () => {
@@ -113,6 +138,7 @@ describe('CreateUserPage', () => {
     const { getByLabelText, getByRole, findByText } = renderPage(makeQueryClient())
 
     await user.type(getByLabelText(/email/i), 'test@example.com')
+    await user.type(getByLabelText(/password/i), VALID_PASSWORD)
     await user.click(getByRole('button', { name: /create user/i }))
 
     expect(await findByText(/user created/i)).toBeInTheDocument()

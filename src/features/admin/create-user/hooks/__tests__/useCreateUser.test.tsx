@@ -33,6 +33,9 @@ function makeWrapper(queryClient: QueryClient) {
   }
 }
 
+/** A password that satisfies the server rules: 8+ chars, upper, lower, digit, symbol. */
+const VALID_PASSWORD = 'Password1!'
+
 // ── Tests ──────────────────────────────────────────────────────────────────────
 
 describe('useCreateUser', () => {
@@ -40,7 +43,7 @@ describe('useCreateUser', () => {
     vi.clearAllMocks()
   })
 
-  it('calls register-user edge function with email', async () => {
+  it('calls the admin-create-user edge function with email and password', async () => {
     const queryClient = makeQueryClient()
     mockInvoke.mockResolvedValueOnce({ data: { success: true, user_id: 'user-new' } })
 
@@ -48,12 +51,15 @@ describe('useCreateUser', () => {
       wrapper: makeWrapper(queryClient),
     })
 
-    await result.current.createUser({ email: 'newuser@example.com' })
+    await result.current.createUser({
+      email: 'newuser@example.com',
+      password: VALID_PASSWORD,
+    })
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
 
-    expect(mockInvoke).toHaveBeenCalledWith('register-user', {
-      body: { email: 'newuser@example.com' },
+    expect(mockInvoke).toHaveBeenCalledWith('admin-create-user', {
+      body: { email: 'newuser@example.com', password: VALID_PASSWORD },
     })
   })
 
@@ -65,11 +71,42 @@ describe('useCreateUser', () => {
       wrapper: makeWrapper(queryClient),
     })
 
-    await result.current.createUser({ email: 'another@example.com' })
+    await result.current.createUser({
+      email: 'another@example.com',
+      password: VALID_PASSWORD,
+    })
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
 
     expect(result.current.userId).toBe('user-abc-123')
+  })
+
+  it('rejects a password that is too short without calling the edge function', async () => {
+    const queryClient = makeQueryClient()
+
+    const { result } = renderHook(() => useCreateUser(), {
+      wrapper: makeWrapper(queryClient),
+    })
+
+    await expect(
+      result.current.createUser({ email: 'newuser@example.com', password: 'short1!' }),
+    ).rejects.toThrow(/at least 8 characters/i)
+
+    expect(mockInvoke).not.toHaveBeenCalled()
+  })
+
+  it('rejects a password without a lowercase letter without calling the edge function', async () => {
+    const queryClient = makeQueryClient()
+
+    const { result } = renderHook(() => useCreateUser(), {
+      wrapper: makeWrapper(queryClient),
+    })
+
+    await expect(
+      result.current.createUser({ email: 'newuser@example.com', password: 'PASSWORD1!' }),
+    ).rejects.toThrow(/lowercase/i)
+
+    expect(mockInvoke).not.toHaveBeenCalled()
   })
 
   it('throws error when email is already registered', async () => {
@@ -81,7 +118,10 @@ describe('useCreateUser', () => {
     })
 
     try {
-      await result.current.createUser({ email: 'existing@example.com' })
+      await result.current.createUser({
+        email: 'existing@example.com',
+        password: VALID_PASSWORD,
+      })
     } catch {
       // Expected
     }
@@ -89,5 +129,37 @@ describe('useCreateUser', () => {
     await waitFor(() => expect(result.current.isError).toBe(true))
 
     expect(result.current.error).toBe('User already exists')
+  })
+
+  it('surfaces the message returned by the edge function when the call fails', async () => {
+    const queryClient = makeQueryClient()
+    mockInvoke.mockResolvedValueOnce({
+      data: null,
+      error: {
+        message: 'Edge Function returned a non-2xx status code',
+        context: {
+          json: async () => ({
+            error: { code: 'EMAIL_ALREADY_EXISTS', message: 'A user with this email already exists' },
+          }),
+        },
+      },
+    })
+
+    const { result } = renderHook(() => useCreateUser(), {
+      wrapper: makeWrapper(queryClient),
+    })
+
+    try {
+      await result.current.createUser({
+        email: 'existing@example.com',
+        password: VALID_PASSWORD,
+      })
+    } catch {
+      // Expected
+    }
+
+    await waitFor(() => expect(result.current.isError).toBe(true))
+
+    expect(result.current.error).toBe('A user with this email already exists')
   })
 })
