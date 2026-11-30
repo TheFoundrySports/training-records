@@ -30,6 +30,7 @@ interface MockOptions {
   invitationError?: boolean
   existingUser?: MockUser | null
   profileRole?: 'athlete' | 'admin' | null
+  profileError?: boolean
   updateError?: boolean
   createError?: boolean
 }
@@ -47,6 +48,7 @@ function makeMockSupabase(opts: MockOptions = {}) {
     invitationError = false,
     existingUser = null,
     profileRole = 'athlete',
+    profileError = false,
     updateError = false,
     createError = false,
   } = opts
@@ -102,10 +104,12 @@ function makeMockSupabase(opts: MockOptions = {}) {
           select: () => ({
             eq: () => ({
               maybeSingle: () =>
-                Promise.resolve({
-                  data: profileRole ? { id: 'user-123', role: profileRole } : null,
-                  error: null,
-                }),
+                profileError
+                  ? Promise.resolve({ data: null, error: { message: 'profile read failed' } })
+                  : Promise.resolve({
+                      data: profileRole ? { id: 'user-123', role: profileRole } : null,
+                      error: null,
+                    }),
             }),
           }),
           update: (values: { role: string }) => ({
@@ -225,10 +229,40 @@ Deno.test('accept-invite: never demotes an admin who accepts an invitation', asy
     const resp = await handler(makeRequest({ token: 'valid-token', password: 'SecurePass123!' }))
 
     assertEquals(resp.status, 200)
-    // The role comes from the database and is written there first.
-    assertEquals(calls.updateProfiles.length, 1)
-    assertEquals(calls.updateProfiles[0].role, 'admin')
+    // The role comes from the database and is only mirrored into the claim:
+    // accepting an invitation never writes the role, so it cannot demote an
+    // admin and cannot overwrite a concurrent promotion.
+    assertEquals(calls.updateProfiles.length, 0)
     assertEquals(calls.updateUserById[0].payload.user_metadata, { role: 'admin' })
+  } finally {
+    // @ts-ignore - module-level injection for testing
+    delete globalThis.__TEST_SUPABASE__
+    restoreEnv()
+  }
+})
+
+Deno.test('accept-invite: fails when the role cannot be read from the database', async () => {
+  stubEnv()
+  try {
+    const { client, calls } = makeMockSupabase({
+      existingUser: {
+        id: 'user-123',
+        email: 'invited@example.com',
+        user_metadata: {},
+      },
+      profileError: true,
+    })
+    // @ts-ignore - module-level injection for testing
+    globalThis.__TEST_SUPABASE__ = client
+
+    const resp = await handler(makeRequest({ token: 'valid-token', password: 'SecurePass123!' }))
+
+    assertEquals(resp.status, 500)
+    const body = await resp.json()
+    assertEquals(body.error.code, 'ROLE_READ_FAILED')
+    // Nothing was written: the role is unknown, so the claim is not touched.
+    assertEquals(calls.updateUserById.length, 0)
+    assertEquals(calls.updateProfiles.length, 0)
   } finally {
     // @ts-ignore - module-level injection for testing
     delete globalThis.__TEST_SUPABASE__

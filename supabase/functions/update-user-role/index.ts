@@ -130,11 +130,14 @@ Deno.serve(async (req) => {
   })
 
   if (metaError) {
-    // Rollback: revert profiles.role to the role it had in the database
+    // Rollback: revert profiles.role to the role it had in the database, but
+    // only if the row still holds the role this request wrote, so a change that
+    // happened in the meantime is never overwritten.
     await supabaseAdmin
       .from('profiles')
       .update({ role: previousRole })
       .eq('id', userId)
+      .eq('role', role)
 
     return errorResponse('INTERNAL_ERROR', 'Failed to update user_metadata, rolled back profiles.role', 500)
   }

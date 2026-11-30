@@ -98,26 +98,24 @@ export default async function handler(req: Request): Promise<Response> {
   if (existingUser) {
     // The database is the source of truth for the role (see
     // supabase/migrations/20261129000000_profiles_rls_hardening.sql), so read it
-    // instead of trusting the JWT claim, and never demote an admin who accepts
-    // an invitation.
-    const { data: profile } = await supabaseAdmin
+    // instead of trusting the JWT claim.
+    //
+    // Accepting an invitation never WRITES the role: only the admin action
+    // (update-user-role) does. Writing it here would let an invitation demote
+    // an admin, and would overwrite a promotion that happened while the
+    // invitation was being accepted. The claim is only a mirror of the
+    // database.
+    const { data: profile, error: profileError } = await supabaseAdmin
       .from('profiles')
       .select('role')
       .eq('id', existingUser.id)
       .maybeSingle()
 
-    const role: 'athlete' | 'admin' = profile?.role === 'admin' ? 'admin' : 'athlete'
-
-    // The role first in the database, then in the JWT claim, which is only a
-    // mirror of it.
-    const { error: roleError } = await supabaseAdmin
-      .from('profiles')
-      .update({ role })
-      .eq('id', existingUser.id)
-
-    if (roleError) {
-      return errorResponse('ROLE_UPDATE_FAILED', roleError.message, 500)
+    if (profileError) {
+      return errorResponse('ROLE_READ_FAILED', profileError.message, 500)
     }
+
+    const role: 'athlete' | 'admin' = profile?.role === 'admin' ? 'admin' : 'athlete'
 
     // Update existing user's password. The metadata is preserved: only the
     // role is set, accepting an invitation must not wipe the other keys.
