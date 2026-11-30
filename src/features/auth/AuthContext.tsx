@@ -28,23 +28,38 @@ interface RoleLookup {
   ok: boolean
 }
 
+/** A stalled request must not keep the app in its loading state for ever. */
+const ROLE_LOOKUP_TIMEOUT_MS = 5000
+
 /**
  * Resolves the role of the signed-in user from the database.
  *
  * `public.current_user_role()` is the single source of truth for the role:
- * the JWT claim (`user_metadata.role`) is not read anymore.
+ * the JWT claim (`user_metadata.role`) is not read anymore. The lookup is
+ * bounded: a request that never answers is treated as a failure, so the app
+ * always leaves its loading state.
  */
 async function fetchCurrentUserRole(): Promise<RoleLookup> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  const timeout = new Promise<{ data: unknown; error: { message: string } }>((resolve) => {
+    timer = setTimeout(() => resolve({ data: null, error: { message: 'timeout' } }), ROLE_LOOKUP_TIMEOUT_MS)
+  })
+
   try {
-    const { data, error } = await supabase.rpc('current_user_role')
+    const { data, error } = await Promise.race([supabase.rpc('current_user_role'), timeout])
+
     if (error) {
       console.error('Could not resolve the user role from the database:', error.message)
       return { role: null, ok: false }
     }
+
     return { role: toUserRole(data as unknown), ok: true }
   } catch (error) {
     console.error('Could not resolve the user role from the database:', error)
     return { role: null, ok: false }
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
   }
 }
 
@@ -56,6 +71,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [role, setRole] = useState<UserRole | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const roleRef = useRef<UserRole | null>(null)
+  const sessionRef = useRef<Session | null>(null)
   const lookedUpTokenRef = useRef<string | null>(null)
   const userIdRef = useRef<string | null>(null)
 
@@ -64,6 +80,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let pendingLookup: ReturnType<typeof setTimeout> | undefined
     let pendingRetry: ReturnType<typeof setTimeout> | undefined
     let latestLookup = 0
+    let latestRefresh = 0
     let authEvents = 0
 
     const applyRole = (nextRole: UserRole | null) => {
@@ -77,6 +94,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!nextSession) {
         if (!isMounted) return
         roleRef.current = null
+        sessionRef.current = null
         lookedUpTokenRef.current = null
         userIdRef.current = null
         setSession(null)
@@ -95,14 +113,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       lookedUpTokenRef.current = nextSession.access_token
 
-      // A refreshed token for the SAME user must not lose the role when the
-      // lookup fails (a transient error would hide the admin menu), but a
-      // DIFFERENT user must never inherit the role of the previous one.
-      const isSameUser = userIdRef.current === nextSession.user.id
+      // The session is published before the role is resolved: the lookup is
+      // bounded by its timeout, and the session must never wait behind it.
+      sessionRef.current = nextSession
+      setSession(nextSession)
 
       // The role is only known once the database answered: `isLoading` stays on
       // until then, so no consumer mistakes "not resolved yet" for "not admin".
       if (roleRef.current === null) setIsLoading(true)
+
+      // A refreshed token for the SAME user must not lose the role when the
+      // lookup fails (a transient error would hide the admin menu), but a
+      // DIFFERENT user must never inherit the role of the previous one.
+      const isSameUser = userIdRef.current === nextSession.user.id
 
       let lookup = await fetchCurrentUserRole()
 
@@ -123,18 +146,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       applyRole(lookup.ok ? lookup.role : isSameUser ? roleRef.current : null)
       userIdRef.current = nextSession.user.id
-      setSession(nextSession)
       setIsLoading(false)
     }
 
     // The database decides the role, so a promotion or a demotion must not wait
     // for the access token to expire: re-read it when the window comes back.
     const refreshRole = async () => {
-      const lookupId = latestLookup
+      // Only a signed-in user has a role: focusing a logged-out window must not
+      // ask the database for one.
+      if (!sessionRef.current) return
+
+      const refreshId = ++latestRefresh
       const lookup = await fetchCurrentUserRole()
-      // A session change happened meanwhile, or the lookup failed: keep what
-      // we have rather than dropping the role on a transient error.
-      if (!isMounted || !lookup.ok || lookupId !== latestLookup) return
+
+      // A newer refresh won, or the lookup failed: keep what we have rather
+      // than dropping the role on a transient error.
+      if (!isMounted || !lookup.ok || refreshId !== latestRefresh) return
       applyRole(lookup.role)
     }
 

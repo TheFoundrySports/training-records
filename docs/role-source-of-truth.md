@@ -82,13 +82,22 @@ regardless.
 - **One source of truth for the whole system.** The server and the browser read
   the same column, so "is this user an admin" has exactly one answer.
 - A role change becomes visible to the target user on their next refetch of the
-  role (React Query: seconds to a few minutes, plus a refetch on window focus),
-  instead of after up to an hour of token lifetime. This is the practical
-  difference between A and B.
-- **One extra request** after each login or session restore. It is cached by
-  React Query, so it is not per page.
+  role (the lookup runs when the session is established and again when the
+  window regains focus), instead of after up to an hour of token lifetime.
+  This is the practical difference between A and B.
+- **One extra request** after each login or session restore, and one more when
+  the window regains focus. It is not per page: the lookup runs when the session
+  is established, not on every render or every route change.
 - The role query has to be allowed by RLS. Reading one's own profile row is
   already permitted, so this needs no new grant.
+- Where the role is read:
+  - the browser resolves the caller's role through `public.current_user_role()`;
+  - the privileged Edge Functions read `public.profiles.role` for the user they
+    act on with the service role. That is the same column, so the database
+    stays the single source of truth, but it is a second place where a role is
+    read. Centralising the Edge Functions on the same function is a follow-up:
+    it was proved locally (an athlete calling `update-user-role` gets 403, an
+    admin gets 200) and is not part of the first correction.
 - `AuthContext` gains an async step, so `isLoading` has to cover "session
   established but role not yet resolved". Any component that renders while
   `role` is `null` must treat it as "not an admin yet" — that is already the
@@ -128,7 +137,7 @@ option that relies on discipline rather than structure.
 | --- | --- | --- | --- |
 | Escalation closed | Yes | Yes | Yes |
 | Single source of truth | Server yes, UI mirrors | Yes, everywhere | No |
-| Extra request per session | None | One, cached | None |
+| Extra request per session | None | One, on session establishment | None |
 | Role change visible to the target | Up to ~1h (token expiry) | Seconds to minutes (refetch) | Up to ~1h |
 | Code that can drift | Claim vs column (read-only drift) | None | Claim vs column (writable drift) |
 | Diff size | Small | Medium | Smallest |

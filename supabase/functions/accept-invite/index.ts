@@ -96,35 +96,14 @@ export default async function handler(req: Request): Promise<Response> {
   let userId: string
 
   if (existingUser) {
-    // The database is the source of truth for the role (see
-    // supabase/migrations/20261129000000_profiles_rls_hardening.sql), so read it
-    // instead of trusting the JWT claim.
-    //
-    // Accepting an invitation never WRITES the role: only the admin action
-    // (update-user-role) does. Writing it here would let an invitation demote
-    // an admin, and would overwrite a promotion that happened while the
-    // invitation was being accepted. The claim is only a mirror of the
-    // database.
-    const { data: profile, error: profileError } = await supabaseAdmin
-      .from('profiles')
-      .select('role')
-      .eq('id', existingUser.id)
-      .maybeSingle()
-
-    if (profileError) {
-      return errorResponse('ROLE_READ_FAILED', profileError.message, 500)
-    }
-
-    const role: 'athlete' | 'admin' = profile?.role === 'admin' ? 'admin' : 'athlete'
-
-    // Update existing user's password. The metadata is preserved: only the
-    // role is set, accepting an invitation must not wipe the other keys.
+    // Only the password is set. The role belongs to the database: the trigger
+    // creates it as 'athlete' and only the admin action (update-user-role)
+    // changes it. Accepting an invitation therefore resolves no role, writes no
+    // role and touches no other metadata: an admin keeps the admin role, and a
+    // promotion that happened in the meantime is never overwritten.
     const { data: updatedUser, error: updateError } = await supabaseAdmin.auth.admin.updateUserById(
       existingUser.id,
-      {
-        password,
-        user_metadata: { ...(existingUser.user_metadata ?? {}), role },
-      },
+      { password },
     )
     if (updateError) {
       return errorResponse('PASSWORD_UPDATE_FAILED', updateError.message, 500)

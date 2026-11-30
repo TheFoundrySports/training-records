@@ -57,6 +57,7 @@ function makeMockSupabase(opts: MockOptions = {}) {
     updateUserById: [] as Array<{ id: string; payload: Record<string, unknown> }>,
     createUser: [] as Array<Record<string, unknown>>,
     updateProfiles: [] as Array<{ role: string }>,
+    profileReads: 0,
   }
 
   const client = {
@@ -102,15 +103,18 @@ function makeMockSupabase(opts: MockOptions = {}) {
       if (table === 'profiles') {
         return {
           select: () => ({
-            eq: () => ({
-              maybeSingle: () =>
-                profileError
-                  ? Promise.resolve({ data: null, error: { message: 'profile read failed' } })
-                  : Promise.resolve({
-                      data: profileRole ? { id: 'user-123', role: profileRole } : null,
-                      error: null,
-                    }),
-            }),
+            eq: () => {
+              calls.profileReads += 1
+              return {
+                maybeSingle: () =>
+                  profileError
+                    ? Promise.resolve({ data: null, error: { message: 'profile read failed' } })
+                    : Promise.resolve({
+                        data: profileRole ? { id: 'user-123', role: profileRole } : null,
+                        error: null,
+                      }),
+              }
+            },
           }),
           update: (values: { role: string }) => ({
             eq: () => {
@@ -176,11 +180,10 @@ Deno.test('accept-invite: keeps the other metadata of an existing user', async (
     assertEquals(calls.updateUserById.length, 1)
     assertEquals(calls.updateUserById[0].id, 'user-123')
     assertEquals(calls.updateUserById[0].payload.password, 'SecurePass123!')
-    assertEquals(calls.updateUserById[0].payload.user_metadata, {
-      role: 'athlete',
-      first_name: 'Ada',
-      onboarding_step: 2,
-    })
+    // Only the password is sent: the metadata (the role included) belongs to
+    // the database and is left exactly as it is.
+    assertEquals(calls.updateUserById[0].payload.user_metadata, undefined)
+    assertEquals(calls.updateProfiles.length, 0)
   } finally {
     // @ts-ignore - module-level injection for testing
     delete globalThis.__TEST_SUPABASE__
@@ -188,7 +191,7 @@ Deno.test('accept-invite: keeps the other metadata of an existing user', async (
   }
 })
 
-Deno.test('accept-invite: sets the role on an existing user without metadata', async () => {
+Deno.test('accept-invite: does not touch the role of an existing user', async () => {
   stubEnv()
   try {
     const { client, calls } = makeMockSupabase({
@@ -204,7 +207,8 @@ Deno.test('accept-invite: sets the role on an existing user without metadata', a
     const resp = await handler(makeRequest({ token: 'valid-token', password: 'SecurePass123!' }))
 
     assertEquals(resp.status, 200)
-    assertEquals(calls.updateUserById[0].payload.user_metadata, { role: 'athlete' })
+    assertEquals(calls.updateUserById[0].payload.user_metadata, undefined)
+    assertEquals(calls.updateProfiles.length, 0)
   } finally {
     // @ts-ignore - module-level injection for testing
     delete globalThis.__TEST_SUPABASE__
@@ -229,11 +233,12 @@ Deno.test('accept-invite: never demotes an admin who accepts an invitation', asy
     const resp = await handler(makeRequest({ token: 'valid-token', password: 'SecurePass123!' }))
 
     assertEquals(resp.status, 200)
-    // The role comes from the database and is only mirrored into the claim:
-    // accepting an invitation never writes the role, so it cannot demote an
-    // admin and cannot overwrite a concurrent promotion.
+    // Only the password is set: the role belongs to the database, so accepting
+    // an invitation resolves no role, writes no role and keeps the metadata.
     assertEquals(calls.updateProfiles.length, 0)
-    assertEquals(calls.updateUserById[0].payload.user_metadata, { role: 'admin' })
+    assertEquals(calls.updateUserById.length, 1)
+    assertEquals(calls.updateUserById[0].payload.password, 'SecurePass123!')
+    assertEquals(calls.updateUserById[0].payload.user_metadata, undefined)
   } finally {
     // @ts-ignore - module-level injection for testing
     delete globalThis.__TEST_SUPABASE__
@@ -241,28 +246,27 @@ Deno.test('accept-invite: never demotes an admin who accepts an invitation', asy
   }
 })
 
-Deno.test('accept-invite: fails when the role cannot be read from the database', async () => {
+Deno.test('accept-invite: does not read the role of the invited user', async () => {
   stubEnv()
   try {
     const { client, calls } = makeMockSupabase({
       existingUser: {
         id: 'user-123',
         email: 'invited@example.com',
-        user_metadata: {},
+        user_metadata: { role: 'admin', first_name: 'Ada' },
       },
-      profileError: true,
     })
     // @ts-ignore - module-level injection for testing
     globalThis.__TEST_SUPABASE__ = client
 
     const resp = await handler(makeRequest({ token: 'valid-token', password: 'SecurePass123!' }))
 
-    assertEquals(resp.status, 500)
-    const body = await resp.json()
-    assertEquals(body.error.code, 'ROLE_READ_FAILED')
-    // Nothing was written: the role is unknown, so the claim is not touched.
-    assertEquals(calls.updateUserById.length, 0)
+    assertEquals(resp.status, 200)
+    // The role is resolved in one place (public.current_user_role()), so this
+    // function never reads profiles.role itself.
+    assertEquals(calls.profileReads, 0)
     assertEquals(calls.updateProfiles.length, 0)
+    assertEquals(calls.updateUserById[0].payload.user_metadata, undefined)
   } finally {
     // @ts-ignore - module-level injection for testing
     delete globalThis.__TEST_SUPABASE__
