@@ -46,9 +46,11 @@ function validatePassword(password: string): { valid: boolean; message?: string 
 
 // Create supabase admin client - allows injection for testing
 function createSupabaseAdmin(supabaseUrl: string, serviceRoleKey: string) {
-  // Allow test injection
-  // @ts-ignore
-  if (typeof globalThis.__TEST_SUPABASE__ !== 'undefined') {
+  // The test double can only be used when it is enabled explicitly: the mere
+  // presence of a global must not be able to swap the client that performs the
+  // privileged reads and writes of this function.
+  const allowTestClient = Deno.env.get('ALLOW_TEST_SUPABASE_CLIENT') === 'true'
+  if (allowTestClient && typeof globalThis.__TEST_SUPABASE__ !== 'undefined') {
     // @ts-ignore
     return globalThis.__TEST_SUPABASE__
   }

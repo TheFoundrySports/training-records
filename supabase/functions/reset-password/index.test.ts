@@ -71,6 +71,7 @@ function stubEnv() {
   Deno.env.get = (key: string) => {
     if (key === 'SUPABASE_URL') return 'http://localhost:54321'
     if (key === 'SUPABASE_SERVICE_ROLE_KEY') return 'service-role-key'
+    if (key === 'ALLOW_TEST_SUPABASE_CLIENT') return 'true'
     return original(key)
   }
 }
