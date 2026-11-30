@@ -6,9 +6,11 @@ interface AdminRouteProps {
 }
 
 export function AdminRoute({ children }: AdminRouteProps) {
-  const { role, isLoading } = useAuth()
+  const { role, isRoleResolved } = useAuth()
 
-  if (isLoading) return null
+  // The role comes from the database, so it can arrive after the session. Wait
+  // for it instead of redirecting a user whose role is not known yet.
+  if (!isRoleResolved) return null
 
   if (role !== 'admin') {
     return <Navigate to="/" replace />

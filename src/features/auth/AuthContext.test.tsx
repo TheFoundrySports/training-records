@@ -94,7 +94,7 @@ describe('AuthProvider', () => {
     expect(state.current?.user).toBe(session.user)
   })
 
-  it('publishes the session before the role is resolved', async () => {
+  it('publishes the session without waiting for the role', async () => {
     let resolveRpc: (value: { data: string; error: null }) => void = () => {}
     mockGetSession.mockResolvedValue({ data: { session: makeSession() } })
     mockRpc.mockReturnValue(
@@ -107,37 +107,17 @@ describe('AuthProvider', () => {
 
     await waitFor(() => expect(mockRpc).toHaveBeenCalled())
     // The session must never wait behind the role lookup: a lookup that stalls
-    // cannot hold the app in its loading state for ever.
+    // cannot hold the app in its loading state, and the app stays usable.
     expect(state.current?.session).not.toBeNull()
-    expect(state.current?.isLoading).toBe(true)
-
-    await act(async () => {
-      resolveRpc({ data: 'athlete', error: null })
-    })
-
     expect(state.current?.isLoading).toBe(false)
-  })
-
-  it('keeps isLoading true until the role is resolved', async () => {
-    let resolveRpc: (value: { data: string; error: null }) => void = () => {}
-    mockGetSession.mockResolvedValue({ data: { session: makeSession() } })
-    mockRpc.mockReturnValue(
-      new Promise((resolve) => {
-        resolveRpc = resolve
-      }),
-    )
-
-    const { state } = await renderAuth()
-
-    await waitFor(() => expect(mockRpc).toHaveBeenCalled())
-    expect(state.current?.isLoading).toBe(true)
+    expect(state.current?.isRoleResolved).toBe(false)
     expect(state.current?.role).toBeNull()
 
     await act(async () => {
       resolveRpc({ data: 'athlete', error: null })
     })
 
-    expect(state.current?.isLoading).toBe(false)
+    expect(state.current?.isRoleResolved).toBe(true)
     expect(state.current?.role).toBe('athlete')
   })
 

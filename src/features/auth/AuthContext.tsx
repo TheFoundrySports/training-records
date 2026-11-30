@@ -7,7 +7,13 @@ interface SessionContextValue {
   session: Session | null
   user: User | null
   role: UserRole | null
+  /** True while the session is being read. The role does not block it. */
   isLoading: boolean
+  /**
+   * True once the role has been resolved (or failed to resolve). The role
+   * arrives after the session, because it comes from the database.
+   */
+  isRoleResolved: boolean
 }
 
 const SessionContext = createContext<SessionContextValue>({
@@ -15,6 +21,7 @@ const SessionContext = createContext<SessionContextValue>({
   user: null,
   role: null,
   isLoading: true,
+  isRoleResolved: false,
 })
 
 /** Narrows the answer of the database to the roles the app knows. */
@@ -70,6 +77,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
   const [role, setRole] = useState<UserRole | null>(null)
   const [isLoading, setIsLoading] = useState(true)
+  const [isRoleResolved, setIsRoleResolved] = useState(false)
   const roleRef = useRef<UserRole | null>(null)
   const sessionRef = useRef<Session | null>(null)
   const lookedUpTokenRef = useRef<string | null>(null)
@@ -99,6 +107,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         userIdRef.current = null
         setSession(null)
         setRole(null)
+        setIsRoleResolved(false)
         setIsLoading(false)
         return
       }
@@ -114,13 +123,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       lookedUpTokenRef.current = nextSession.access_token
 
       // The session is published before the role is resolved: the lookup is
-      // bounded by its timeout, and the session must never wait behind it.
+      // bounded by its timeout, and the session must never wait behind it. The
+      // loading state is about the session alone.
       sessionRef.current = nextSession
       setSession(nextSession)
-
-      // The role is only known once the database answered: `isLoading` stays on
-      // until then, so no consumer mistakes "not resolved yet" for "not admin".
-      if (roleRef.current === null) setIsLoading(true)
+      setIsLoading(false)
 
       // A refreshed token for the SAME user must not lose the role when the
       // lookup fails (a transient error would hide the admin menu), but a
@@ -146,7 +153,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       applyRole(lookup.ok ? lookup.role : isSameUser ? roleRef.current : null)
       userIdRef.current = nextSession.user.id
-      setIsLoading(false)
+      setIsRoleResolved(true)
     }
 
     // The database decides the role, so a promotion or a demotion must not wait
@@ -208,7 +215,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const user = session?.user ?? null
 
   return (
-    <SessionContext.Provider value={{ session, user, role, isLoading }}>
+    <SessionContext.Provider value={{ session, user, role, isLoading, isRoleResolved }}>
       {children}
     </SessionContext.Provider>
   )

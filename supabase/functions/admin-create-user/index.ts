@@ -28,14 +28,21 @@ function jsonResponse(data: unknown, status = 200) {
 }
 
 // The role is read from the database (public.profiles.role), not from the JWT claim.
-async function isAdmin(supabase: ReturnType<typeof createClient>, userId: string): Promise<boolean> {
-  const { data } = await supabase
-    .from('profiles')
-    .select('role')
-    .eq('id', userId)
-    .single()
+/**
+ * The caller's role is resolved in one place: `public.current_user_role()`
+ * reads `public.profiles.role` for the caller (see
+ * supabase/migrations/20261129000000_profiles_rls_hardening.sql). The client
+ * carries the caller's own JWT, so the function runs as the caller.
+ */
+async function isAdmin(supabaseUser: ReturnType<typeof createClient>): Promise<boolean> {
+  const { data, error } = await supabaseUser.rpc('current_user_role')
 
-  return (data?.role as string) === 'admin'
+  if (error) {
+    console.error('Could not resolve the caller role:', error.message)
+    return false
+  }
+
+  return (data as string | null) === 'admin'
 }
 
 async function sendCreationNotification(
@@ -94,7 +101,7 @@ Deno.serve(async (req) => {
     return errorResponse('UNAUTHORIZED', 'Invalid or expired token', 401)
   }
 
-  const callerIsAdmin = await isAdmin(supabaseAdmin, user.id)
+  const callerIsAdmin = await isAdmin(supabaseUser)
   if (!callerIsAdmin) {
     return errorResponse('FORBIDDEN', 'Admin only', 403)
   }

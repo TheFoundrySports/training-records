@@ -90,16 +90,19 @@ regardless.
   is established, not on every render or every route change.
 - The role query has to be allowed by RLS. Reading one's own profile row is
   already permitted, so this needs no new grant.
-- Where the role is read:
-  - the browser resolves the caller's role through `public.current_user_role()`;
-  - the privileged Edge Functions read `public.profiles.role` for the user they
-    act on with the service role. That is the same column, so the database
-    stays the single source of truth, but it is a second place where a role is
-    read. Centralising the Edge Functions on the same function is a follow-up:
-    it was proved locally (an athlete calling `update-user-role` gets 403, an
-    admin gets 200) and is not part of the first correction.
-- `AuthContext` gains an async step, so `isLoading` has to cover "session
-  established but role not yet resolved". Any component that renders while
+- Where the role is read: in one place, `public.current_user_role()`. The
+  browser calls it, and every privileged Edge Function calls it with the
+  caller's own JWT, so the function runs as the caller and the same column
+  decides everywhere.
+- The loading state is about the session alone. The role arrives after the
+  session, because it comes from the database: `isLoading` is cleared as soon
+  as the session is known, and `isRoleResolved` tells the admin routes whether
+  the role is known yet. A role lookup that fails or times out never makes the
+  app unusable.
+- `AuthContext` gains an async step: the role is resolved after the session.
+  `isLoading` covers the session, and `isRoleResolved` covers the role, so a
+  role that never arrives cannot hold the app in its loading state. Any
+  component that renders while
   `role` is `null` must treat it as "not an admin yet" — that is already the
   behaviour, but the loading window is slightly longer, which is visible on
   slow connections.
