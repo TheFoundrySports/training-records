@@ -57,6 +57,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState(true)
   const roleRef = useRef<UserRole | null>(null)
   const lookedUpTokenRef = useRef<string | null>(null)
+  const userIdRef = useRef<string | null>(null)
 
   useEffect(() => {
     let isMounted = true
@@ -77,6 +78,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (!isMounted) return
         roleRef.current = null
         lookedUpTokenRef.current = null
+        userIdRef.current = null
         setSession(null)
         setRole(null)
         setIsLoading(false)
@@ -92,6 +94,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       lookedUpTokenRef.current = nextSession.access_token
+
+      // A refreshed token for the SAME user must not lose the role when the
+      // lookup fails (a transient error would hide the admin menu), but a
+      // DIFFERENT user must never inherit the role of the previous one.
+      const isSameUser = userIdRef.current === nextSession.user.id
 
       // The role is only known once the database answered: `isLoading` stays on
       // until then, so no consumer mistakes "not resolved yet" for "not admin".
@@ -114,7 +121,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // A newer session (or a newer lookup) already won: drop this answer.
       if (!isMounted || lookupId !== latestLookup) return
 
-      applyRole(lookup.role)
+      applyRole(lookup.ok ? lookup.role : isSameUser ? roleRef.current : null)
+      userIdRef.current = nextSession.user.id
       setSession(nextSession)
       setIsLoading(false)
     }

@@ -194,6 +194,54 @@ describe('AuthProvider', () => {
     expect(consoleError).toHaveBeenCalled()
   })
 
+  it('keeps the role of the same user when a refreshed session cannot be read', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const session = makeSession()
+    mockGetSession.mockResolvedValue({ data: { session } })
+    mockRpc.mockResolvedValue({ data: 'admin', error: null })
+
+    const { state } = await renderAuth()
+    await waitFor(() => expect(state.current?.isLoading).toBe(false))
+    expect(state.current?.role).toBe('admin')
+
+    // A token refresh of the same user that the database cannot answer must
+    // not hide the admin menu.
+    mockRpc.mockResolvedValue({ data: null, error: { message: 'network down' } })
+    await act(async () => {
+      authStateCallback?.('TOKEN_REFRESHED', { ...session, access_token: 'refreshed-token' })
+    })
+
+    await waitFor(() => expect(mockRpc).toHaveBeenCalledTimes(3))
+    expect(state.current?.role).toBe('admin')
+    expect(consoleError).toHaveBeenCalled()
+  })
+
+  it('never gives a different user the role of the previous one', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const session = makeSession()
+    mockGetSession.mockResolvedValue({ data: { session } })
+    mockRpc.mockResolvedValue({ data: 'admin', error: null })
+
+    const { state } = await renderAuth()
+    await waitFor(() => expect(state.current?.isLoading).toBe(false))
+    expect(state.current?.role).toBe('admin')
+
+    const otherUser = {
+      ...session,
+      access_token: 'other-token',
+      user: { ...session.user, id: 'user-2', email: 'other@example.com' },
+    } as Session
+
+    mockRpc.mockResolvedValue({ data: null, error: { message: 'network down' } })
+    await act(async () => {
+      authStateCallback?.('SIGNED_IN', otherUser)
+    })
+
+    await waitFor(() => expect(mockRpc).toHaveBeenCalledTimes(3))
+    expect(state.current?.role).toBeNull()
+    expect(consoleError).toHaveBeenCalled()
+  })
+
   it('does not look the role up without a session', async () => {
     const { state } = await renderAuth()
 
