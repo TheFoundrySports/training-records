@@ -198,6 +198,25 @@ describe('AuthProvider', () => {
     expect(consoleError).toHaveBeenCalled()
   })
 
+  it('resolves the role when the initial session arrives twice', async () => {
+    const session = makeSession()
+    mockGetSession.mockResolvedValue({ data: { session } })
+    mockRpc.mockResolvedValue({ data: 'athlete', error: null })
+
+    const { state } = await renderAuth()
+    await waitFor(() => expect(state.current?.isRoleResolved).toBe(true))
+
+    // The INITIAL_SESSION event repeats the session that getSession already
+    // returned. The lookup that is in flight must not be invalidated by it, or
+    // the role would never resolve.
+    await act(async () => {
+      authStateCallback?.('INITIAL_SESSION', session)
+    })
+
+    await waitFor(() => expect(state.current?.role).toBe('athlete'))
+    expect(state.current?.isRoleResolved).toBe(true)
+  })
+
   it('keeps the role of the same user when a refreshed session cannot be read', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     const session = makeSession()

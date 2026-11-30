@@ -97,8 +97,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     const applySession = async (nextSession: Session | null) => {
-      const lookupId = ++latestLookup
-
       if (!nextSession) {
         if (!isMounted) return
         roleRef.current = null
@@ -114,11 +112,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       // The same session was already looked up (the initial session arrives
       // twice: once from getSession, once from the INITIAL_SESSION event).
+      // The lookup that is already in flight must not be invalidated, or the
+      // role would never resolve.
       if (nextSession.access_token === lookedUpTokenRef.current) {
         if (!isMounted) return
         setSession(nextSession)
         return
       }
+
+      const lookupId = ++latestLookup
 
       lookedUpTokenRef.current = nextSession.access_token
 
@@ -164,11 +166,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!sessionRef.current) return
 
       const refreshId = ++latestRefresh
+      const token = sessionRef.current.access_token
       const lookup = await fetchCurrentUserRole()
 
-      // A newer refresh won, or the lookup failed: keep what we have rather
-      // than dropping the role on a transient error.
+      // A newer refresh won, the session changed while the lookup was in
+      // flight, or the lookup failed: keep what we have rather than applying a
+      // role that belongs to another session.
       if (!isMounted || !lookup.ok || refreshId !== latestRefresh) return
+      if (sessionRef.current?.access_token !== token) return
       applyRole(lookup.role)
     }
 
