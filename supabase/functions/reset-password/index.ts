@@ -32,7 +32,7 @@ function jsonResponse(data: unknown, status = 200) {
 // Password strength validation regex
 // Requires: 8+ chars, lowercase, uppercase, digit, symbol
 const PASSWORD_REGEX =
-  /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*(),.?":{}|<>])[A-Za-z\d!@#$%^&*(),.?":{}|<>]{8,}$/
+  /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z\d\s]).{8,}$/
 
 function validatePassword(password: string): { valid: boolean; message?: string } {
   if (!PASSWORD_REGEX.test(password)) {

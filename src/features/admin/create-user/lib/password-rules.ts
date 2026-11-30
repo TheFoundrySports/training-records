@@ -10,7 +10,9 @@ import {
  * `supabase/functions/admin-create-user` mirrors `PASSWORD_REQUIREMENTS` from
  * `src/features/auth/lib/password-validation.ts`: 8+ characters with an uppercase
  * letter, a lowercase letter, a number and a symbol (see `supabase/config.toml`,
- * `password_requirements = "lower_upper_letters_digits_symbols"`).
+ * `password_requirements = "lower_upper_letters_digits_symbols"`). The symbol is
+ * any character that is not a letter, a digit or whitespace, the same set the
+ * auth server accepts.
  */
 export function validateCreateUserPassword(password: string): ValidationResult {
   const result = validateStrongPassword(password)

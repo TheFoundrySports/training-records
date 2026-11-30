@@ -11,9 +11,12 @@ export interface ValidationResult {
 /**
  * Password requirements regex.
  * Requires: 8+ chars, lowercase, uppercase, number, and symbol.
+ *
+ * The symbol is any character that is not a letter, a digit or whitespace:
+ * the auth server accepts every punctuation character, so a fixed allowlist
+ * here would reject passwords the server considers valid.
  */
-export const PASSWORD_REQUIREMENTS =
-  /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*(),.?":{}|<>])[A-Za-z\d!@#$%^&*(),.?":{}|<>]{8,}$/
+export const PASSWORD_REQUIREMENTS = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z\d\s]).{8,}$/
 
 /**
  * Password rules for UI checklist display.
@@ -44,7 +47,7 @@ export const PASSWORD_RULES: PasswordRule[] = [
   {
     key: 'symbol',
     description: 'Symbol',
-    check: (password: string) => /[!@#$%^&*(),.?":{}|<>]/.test(password),
+    check: (password: string) => /[^A-Za-z\d\s]/.test(password),
   },
 ]
 
@@ -72,8 +75,8 @@ export function validateStrongPassword(password: string): ValidationResult {
     return { valid: false, message: 'Password must contain a number' }
   }
 
-  if (!/[!@#$%^&*(),.?":{}|<>]/.test(password)) {
-    return { valid: false, message: 'Password must contain a symbol (!@#$%^&*(),.?"{}|<>)' }
+  if (!/[^A-Za-z\d\s]/.test(password)) {
+    return { valid: false, message: 'Password must contain a symbol' }
   }
 
   return { valid: true }
@@ -97,7 +100,7 @@ export function calculatePasswordStrength(password: string): number {
 
   const hasUppercase = /[A-Z]/.test(password)
   const hasNumber = /\d/.test(password)
-  const hasSymbol = /[!@#$%^&*(),.?":{}|<>]/.test(password)
+  const hasSymbol = /[^A-Za-z\d\s]/.test(password)
 
   const criteriaCount = [hasUppercase, hasNumber, hasSymbol].filter(Boolean).length
 

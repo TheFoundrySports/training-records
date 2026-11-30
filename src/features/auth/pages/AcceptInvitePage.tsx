@@ -17,7 +17,7 @@ const acceptInviteSchema = z
       .min(8, 'Must be at least 8 characters')
       .regex(/[A-Z]/, 'Must contain an uppercase letter')
       .regex(/\d/, 'Must contain a number')
-      .regex(/[!@#$%^&*(),.?":{}|<>]/, 'Must contain a symbol'),
+      .regex(/[^A-Za-z\d\s]/, 'Must contain a symbol'),
     passwordConfirmation: z.string(),
   })
   .refine((data) => data.password === data.passwordConfirmation, {

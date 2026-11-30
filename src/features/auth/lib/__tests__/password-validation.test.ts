@@ -80,7 +80,7 @@ describe('password-validation', () => {
     it('returns invalid for password without symbol', () => {
       const result = validateStrongPassword('Password1')
       expect(result.valid).toBe(false)
-      expect(result.message).toBe('Password must contain a symbol (!@#$%^&*(),.?"{}|<>)')
+      expect(result.message).toBe('Password must contain a symbol')
     })
 
     it('accepts various symbols', () => {
@@ -105,6 +105,14 @@ describe('password-validation', () => {
         '|',
         '<',
         '>',
+        // The auth server accepts every punctuation character, so these are
+        // valid too: a fixed allowlist would reject passwords it accepts.
+        '-',
+        '_',
+        "'",
+        '/',
+        '+',
+        '=',
       ]
       symbols.forEach((symbol) => {
         const result = validateStrongPassword(`Password1${symbol}`)

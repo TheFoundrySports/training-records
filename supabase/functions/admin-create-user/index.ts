@@ -7,10 +7,11 @@ const corsHeaders = {
 }
 
 // Mirrors PASSWORD_REQUIREMENTS in src/features/auth/lib/password-validation.ts:
-// 8+ characters with an uppercase letter, a lowercase letter, a number and a symbol
-// (supabase/config.toml: password_requirements = "lower_upper_letters_digits_symbols").
-const PASSWORD_REQUIREMENTS =
-  /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*(),.?":{}|<>])[A-Za-z\d!@#$%^&*(),.?":{}|<>]{8,}$/
+// 8+ characters with an uppercase letter, a lowercase letter, a number and a
+// symbol (supabase/config.toml: password_requirements =
+// "lower_upper_letters_digits_symbols"). The symbol is any character that is
+// not a letter, a digit or whitespace, because the auth server accepts them all.
+const PASSWORD_REQUIREMENTS = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z\d\s]).{8,}$/
 
 function errorResponse(code: string, message: string, status: number) {
   return new Response(JSON.stringify({ error: { code, message } }), {

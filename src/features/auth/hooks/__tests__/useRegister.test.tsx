@@ -167,6 +167,6 @@ describe('useRegister', () => {
 
     await waitFor(() => expect(result.current.isError).toBe(true))
 
-    expect(result.current.error).toBe('Password must contain a symbol (!@#$%^&*(),.?"{}|<>)')
+    expect(result.current.error).toBe('Password must contain a symbol')
   })
 })
