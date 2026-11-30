@@ -122,7 +122,8 @@ export default async function handler(req: Request): Promise<Response> {
     if (createError) {
       return errorResponse('USER_CREATION_FAILED', createError.message, 500)
     }
-    userId = authUser.id
+    // supabase-js v2 returns { data: { user } }, so the id is on the user.
+    userId = authUser.user!.id
   }
 
   // 3. Mark invitation as accepted

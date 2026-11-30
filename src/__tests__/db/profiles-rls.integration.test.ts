@@ -30,6 +30,14 @@ const SERVICE_KEY =
 
 const PASSWORD = 'Password123!'
 
+// Any CI value counts as CI, not only the string 'true': a self-hosted runner
+// with CI=1 must not skip the proof.
+const isCI = (() => {
+  const value = process.env.CI
+  if (value === undefined || value === '') return false
+  return value !== 'false' && value !== '0'
+})()
+
 async function isStackReachable(): Promise<boolean> {
   try {
     const response = await fetch(`${SUPABASE_URL}/auth/v1/health`, { headers: { apikey: ANON_KEY } })
@@ -39,9 +47,26 @@ async function isStackReachable(): Promise<boolean> {
   }
 }
 
-const stackIsUp = await isStackReachable()
+/**
+ * Is the edge runtime serving `register-user`? The function only answers POST,
+ * so a GET that comes back as "method not allowed" means it is served.
+ */
+async function isRegisterUserServed(): Promise<boolean> {
+  try {
+    const response = await fetch(`${SUPABASE_URL}/functions/v1/register-user`, {
+      method: 'GET',
+      headers: { apikey: ANON_KEY, Authorization: `Bearer ${ANON_KEY}` },
+    })
+    return response.status === 405
+  } catch {
+    return false
+  }
+}
 
-if (!stackIsUp && process.env.CI === 'true') {
+const stackIsUp = await isStackReachable()
+const edgeRuntimeIsServed = stackIsUp ? await isRegisterUserServed() : false
+
+if (!stackIsUp && isCI) {
   throw new Error(
     `The local Supabase stack is not reachable at ${SUPABASE_URL}. These tests must run against a real database in CI.`,
   )
@@ -224,6 +249,45 @@ describe.skipIf(!stackIsUp)('profiles RLS (issue #120)', () => {
       Buffer.from(token.split('.')[1], 'base64url').toString('utf8'),
     ) as { user_metadata?: { role?: string } }
     expect(payload.user_metadata?.role).toBe('athlete')
+  })
+
+  it('registers through the register-user Edge Function and lands on the athlete role', async (ctx) => {
+    if (!edgeRuntimeIsServed) {
+      // In CI the runtime has to be serving the function: a silent skip would
+      // leave the registration path unproved.
+      if (isCI) {
+        throw new Error(
+          'The edge runtime is not serving register-user. The CI job has to start it before the tests.',
+        )
+      }
+      ctx.skip()
+      return
+    }
+
+    const email = uniqueEmail('fn-register')
+
+    // The call the app makes: the register-user Edge Function, with the anon
+    // key, exactly like supabase.functions.invoke does.
+    const response = await fetch(`${SUPABASE_URL}/functions/v1/register-user`, {
+      method: 'POST',
+      headers: restHeaders(ANON_KEY),
+      body: JSON.stringify({ email, password: PASSWORD }),
+    })
+    const body = (await response.json()) as { success?: boolean; user_id?: string; error?: unknown }
+
+    expect(response.ok, `register-user failed: ${JSON.stringify(body)}`).toBe(true)
+    expect(body.success).toBe(true)
+
+    const userId = body.user_id ?? ''
+    expect(userId).toBeTruthy()
+    createdUserIds.push(userId)
+
+    // The trigger gave the new user the athlete role...
+    expect(await readProfileRole(userId)).toBe('athlete')
+
+    // ...and the user can log in with it.
+    const token = await login(email)
+    expect(token).toBeTruthy()
   })
 
   afterAll(async () => {
