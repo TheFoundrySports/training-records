@@ -6,6 +6,8 @@ interface CreateInviteResponse {
   success: boolean
   invite_url?: string
   expires_at?: string
+  /** False when the invitation was created but the email could not be sent. */
+  notification_sent?: boolean
   error?: string
 }
 
@@ -36,5 +38,6 @@ export function useCreateInvite() {
     error: mutation.error?.message ?? null,
     inviteUrl: mutation.data?.invite_url ?? null,
     expiresAt: mutation.data?.expires_at ?? null,
+    notificationSent: mutation.data?.notification_sent !== false,
   }
 }
