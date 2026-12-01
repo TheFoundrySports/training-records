@@ -53,18 +53,26 @@ jobs:
 
       # The real-database test registers a user through the register-user Edge
       # Function, so the runtime has to be serving it before the tests run.
+      # The local Edge Runtime injects SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY
+      # from the running stack, so it needs no env file. supabase/.env.local is
+      # gitignored and does not exist in CI, and passing --env-file for a missing
+      # file makes the runtime refuse to start at all.
       - name: Serve the edge function the tests call
         run: |
-          nohup supabase functions serve register-user --env-file supabase/.env.local > /tmp/functions-serve.log 2>&1 &
-          for attempt in $(seq 1 30); do
-            status="$(curl -s -o /dev/null -w '%{http_code}' \
+          if [ -f supabase/.env.local ]; then
+            nohup supabase functions serve register-user --env-file supabase/.env.local > /tmp/functions-serve.log 2>&1 &
+          else
+            nohup supabase functions serve register-user > /tmp/functions-serve.log 2>&1 &
+          fi
+          for attempt in $(seq 1 60); do
+            status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
               -H "apikey: ${VITE_SUPABASE_ANON_KEY}" \
               "http://127.0.0.1:54321/functions/v1/register-user" || true)"
             if [ "$status" = "405" ]; then
               echo "the edge runtime is serving register-user"
               exit 0
             fi
-            sleep 2
+            sleep 3
           done
           echo "::error::the edge runtime did not start serving register-user"
           cat /tmp/functions-serve.log
