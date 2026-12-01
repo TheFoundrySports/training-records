@@ -41,7 +41,26 @@ async function isAdmin(supabaseUser: ReturnType<typeof createClient>): Promise<b
 
 // ── Main handler ─────────────────────────────────────────────────────────────
 
-Deno.serve(async (req) => {
+/**
+ * Creates a Supabase client. The test double can only be used when it is
+ * enabled explicitly: the mere presence of a global must not be able to swap
+ * the client that performs the privileged reads and writes of this function.
+ */
+function createSupabaseClient(
+  supabaseUrl: string,
+  serviceRoleKey: string,
+  headers?: Record<string, string>,
+) {
+  const allowTestClient = Deno.env.get('ALLOW_TEST_SUPABASE_CLIENT') === 'true'
+  if (allowTestClient && typeof globalThis.__TEST_SUPABASE__ !== 'undefined') {
+    // @ts-ignore
+    return globalThis.__TEST_SUPABASE__
+  }
+  return createClient(supabaseUrl, serviceRoleKey, headers ? { global: { headers } } : undefined)
+}
+
+// Handler function for testing - exported as default
+export default async function handler(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders })
   }
@@ -59,11 +78,11 @@ Deno.serve(async (req) => {
   const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
 
   // Service-role client bypasses RLS for writes
-  const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey)
+  const supabaseAdmin = createSupabaseClient(supabaseUrl, serviceRoleKey)
 
   // Client with user's token to verify identity
-  const supabaseUser = createClient(supabaseUrl, serviceRoleKey, {
-    global: { headers: { Authorization: authHeader } },
+  const supabaseUser = createSupabaseClient(supabaseUrl, serviceRoleKey, {
+    Authorization: authHeader,
   })
 
   // Validate calling user
@@ -140,14 +159,46 @@ Deno.serve(async (req) => {
     // Rollback: revert profiles.role to the role it had in the database, but
     // only if the row still holds the role this request wrote, so a change that
     // happened in the meantime is never overwritten.
-    await supabaseAdmin
+    const { error: rollbackError } = await supabaseAdmin
       .from('profiles')
       .update({ role: previousRole })
       .eq('id', userId)
       .eq('role', role)
 
+    if (rollbackError) {
+      return errorResponse(
+        'INTERNAL_ERROR',
+        `Failed to update user_metadata and the rollback failed: ${rollbackError.message}`,
+        500,
+      )
+    }
+
+    // The rollback is conditional, so it can match no row: when the role was
+    // changed by someone else in the meantime it must be left as it is. Report
+    // what actually happened instead of claiming a rollback that did not occur.
+    const { data: currentProfile } = await supabaseAdmin
+      .from('profiles')
+      .select('role')
+      .eq('id', userId)
+      .maybeSingle()
+
+    if (currentProfile && currentProfile.role !== previousRole) {
+      return errorResponse(
+        'INTERNAL_ERROR',
+        'Failed to update user_metadata; the role was changed by someone else and was left as it is',
+        500,
+      )
+    }
+
     return errorResponse('INTERNAL_ERROR', 'Failed to update user_metadata, rolled back profiles.role', 500)
   }
 
   return jsonResponse({ success: true, role })
-})
+}
+
+// Only start server if this is the main module
+if (typeof Deno !== 'undefined' && Deno.serve) {
+  Deno.serve(async (req) => {
+    return handler(req)
+  })
+}
