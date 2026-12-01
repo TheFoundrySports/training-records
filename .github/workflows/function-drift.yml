@@ -24,6 +24,13 @@ jobs:
   function-drift:
     name: Edge Function drift
     runs-on: ubuntu-24.04
+    # A hung check must not hold a runner for hours: the request below has its
+    # own timeout, and this is the ceiling for the whole job.
+    timeout-minutes: 10
+    # The job holds a management token, so the default token scope is not
+    # needed: it only has to read the repository.
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout
@@ -65,28 +72,21 @@ jobs:
           fi
 
           # ── Functions deployed on the project ───────────────────────────────
-          # The Management API is the primary source: the CLI rejects a
-          # --project-ref that contains digits ("Invalid project ref format").
+          # The Management API is the only source: the CLI would use the same
+          # API with the same token, so it cannot answer when this cannot.
           read_functions() {
             jq -r 'if type == "array" then .[] else (.functions // [])[] end | (.name // .slug // empty)'
           }
 
-          if response="$(curl --fail --silent --show-error \
+          if ! response="$(curl --fail --silent --show-error \
+                --max-time 30 --connect-timeout 10 \
                 --header "Authorization: Bearer ${SUPABASE_ACCESS_TOKEN}" \
                 "https://api.supabase.com/v1/projects/${SUPABASE_PROJECT_ID}/functions")"; then
-            deployed_functions="$(printf '%s' "$response" | read_functions)"
-          else
-            echo "::warning::The Management API could not be reached, falling back to the Supabase CLI."
-            # The CLI reads the linked project from supabase/.temp/project-ref.
-            mkdir -p supabase/.temp
-            printf '%s\n' "${SUPABASE_PROJECT_ID}" > supabase/.temp/project-ref
-            if response="$(supabase functions list --output json 2>/dev/null)"; then
-              deployed_functions="$(printf '%s' "$response" | read_functions)"
-            else
-              echo "::error title=Function drift::Could not list the deployed functions of project ${SUPABASE_PROJECT_ID}."
-              exit 1
-            fi
+            echo "::error title=Function drift::Could not list the deployed functions of project ${SUPABASE_PROJECT_ID}. The request needs a valid Supabase personal access token (SUPABASE_ACCESS_TOKEN) with access to the project."
+            exit 1
           fi
+
+          deployed_functions="$(printf '%s' "$response" | read_functions)"
 
           # ── Compare ─────────────────────────────────────────────────────────
           local_list="$(printf '%s' "$local_functions" | sed '/^$/d' | sort -u)"
@@ -109,6 +109,11 @@ jobs:
             fi
             echo ""
             echo "Deploy the missing functions with: ./scripts/deploy-functions.sh"
+            if [ -n "${extra}" ]; then
+              # The deploy script does not prune, so a stale deployment has to be
+              # removed on purpose.
+              echo "Remove the stale deployments with: supabase functions delete <name>"
+            fi
             exit 1
           fi
 
