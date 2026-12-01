@@ -59,6 +59,30 @@ describe('useCreateInvite', () => {
     })
   })
 
+  it('reports that the email was not sent when the function says so', async () => {
+    const queryClient = makeQueryClient()
+    mockInvoke.mockResolvedValueOnce({
+      data: {
+        success: true,
+        invite_url: 'https://app.example.com/accept-invite?token=xyz-789',
+        expires_at: '2026-05-30T00:00:00Z',
+        notification_sent: false,
+      },
+    })
+
+    const { result } = renderHook(() => useCreateInvite(), {
+      wrapper: makeWrapper(queryClient),
+    })
+
+    await result.current.createInvite({ email: 'invite@example.com' })
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+
+    // The invitation exists, but the mail did not go out.
+    expect(result.current.inviteUrl).toBe('https://app.example.com/accept-invite?token=xyz-789')
+    expect(result.current.notificationSent).toBe(false)
+  })
+
   it('returns invite_url and expires_at on success', async () => {
     const queryClient = makeQueryClient()
     const expiresAt = '2026-05-30T12:00:00Z'

@@ -66,7 +66,11 @@ export function CreateUserPage() {
       const result = await createInvite({ email: data.email })
       if (result) {
         setInviteUrl(result.invite_url ?? null)
-        setSuccessMessage('Invitation sent successfully')
+        setSuccessMessage(
+          result.notification_sent === false
+            ? 'Invitation created, but the email could not be sent. Share the URL below.'
+            : 'Invitation sent successfully',
+        )
         reset()
       }
     } catch {
