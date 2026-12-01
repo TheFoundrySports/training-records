@@ -141,10 +141,45 @@ Deno.serve(async (req) => {
   const appUrl = Deno.env.get('APP_URL') ?? `https://${supabaseUrl.replace('.supabase.co', '')}`
   const inviteUrl = `${appUrl}/accept-invite?token=${token}`
 
+  // Send the invitation through the send-email relay. A failed send does not
+  // lose the invitation: the row stays and the admin still gets the URL.
+  const emailHtml = `
+    <p>You have been invited to Training Records.</p>
+    <p><a href="${inviteUrl}">Accept the invitation</a></p>
+    <p>This link expires in ${expiryHours} hours.</p>
+    <p>If you were not expecting this invitation, you can ignore this email.</p>
+  `
+
+  let notificationSent = true
+  try {
+    const sendEmailResponse = await fetch(`${supabaseUrl}/functions/v1/send-email`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${serviceRoleKey}`,
+      },
+      body: JSON.stringify({
+        to: email,
+        subject: 'You are invited to Training Records',
+        html: emailHtml,
+      }),
+    })
+
+    if (!sendEmailResponse.ok) {
+      notificationSent = false
+      const errorBody = await sendEmailResponse.text()
+      console.error('send-email function returned error:', errorBody)
+    }
+  } catch (emailError) {
+    notificationSent = false
+    console.error('Failed to send the invitation email:', emailError)
+  }
+
   return jsonResponse({
     success: true,
     invite_url: inviteUrl,
     token: invitation!.token,
     expires_at: invitation!.expires_at,
+    notification_sent: notificationSent,
   })
 })
