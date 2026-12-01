@@ -129,5 +129,6 @@ Deno.serve(async (req) => {
     return errorResponse('USER_CREATION_FAILED', createError.message, 500)
   }
 
-  return jsonResponse({ success: true, user_id: authUser.id })
+  // supabase-js v2 returns { data: { user } }, so the id is on the user.
+  return jsonResponse({ success: true, user_id: authUser.user!.id })
 })
