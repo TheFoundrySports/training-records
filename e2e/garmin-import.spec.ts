@@ -14,7 +14,7 @@ import { test, expect } from './fixtures/pages.fixture'
  * state machine (import → metrics panel → evaluation card).
  */
 
-const FIT_FIXTURE = path.join(__dirname, 'fixtures', 'activity.fit')
+const FIT_FIXTURE = path.join(import.meta.dirname, 'fixtures', 'activity.fit')
 
 // Canned import response (matches ImportResult shape)
 const IMPORT_RESPONSE = {
