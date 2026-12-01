@@ -6,7 +6,7 @@
  * Used by other edge functions for password reset and notification emails.
  */
 
-import { Resend } from 'resend'
+import { Resend } from 'npm:resend'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',

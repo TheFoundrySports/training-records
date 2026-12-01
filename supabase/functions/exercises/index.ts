@@ -27,9 +27,21 @@ function normalizeExercisePayload<T extends { category_id?: string | null }>(bod
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function isAdmin(supabase: any, userId: string): Promise<boolean> {
-  const { data } = await supabase.from('profiles').select('role').eq('id', userId).single()
-  return data?.role === 'admin'
+/**
+ * The caller's role is resolved in one place: `public.current_user_role()`
+ * reads `public.profiles.role` for the caller (see
+ * supabase/migrations/20261129000000_profiles_rls_hardening.sql). The client
+ * carries the caller's own JWT, so the function runs as the caller.
+ */
+async function isAdmin(supabaseUser: any): Promise<boolean> {
+  const { data, error } = await supabaseUser.rpc('current_user_role')
+
+  if (error) {
+    console.error('Could not resolve the caller role:', error.message)
+    return false
+  }
+
+  return (data as string | null) === 'admin'
 }
 
 Deno.serve(async (req) => {
@@ -141,7 +153,7 @@ Deno.serve(async (req) => {
 
       if (req.method === 'POST') {
         // Admin only
-        if (!(await isAdmin(supabase, user.id))) {
+        if (!(await isAdmin(supabase))) {
           return errorResponse('FORBIDDEN', 'Admin access required', 403)
         }
 
@@ -201,7 +213,7 @@ Deno.serve(async (req) => {
 
     if (req.method === 'PUT') {
       // Admin only
-      if (!(await isAdmin(supabase, user.id))) {
+      if (!(await isAdmin(supabase))) {
         return errorResponse('FORBIDDEN', 'Admin access required', 403)
       }
 
@@ -244,7 +256,7 @@ Deno.serve(async (req) => {
 
     if (req.method === 'DELETE') {
       // Admin only
-      if (!(await isAdmin(supabase, user.id))) {
+      if (!(await isAdmin(supabase))) {
         return errorResponse('FORBIDDEN', 'Admin access required', 403)
       }
 

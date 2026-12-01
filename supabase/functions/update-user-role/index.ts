@@ -22,14 +22,21 @@ function jsonResponse(data: unknown, status = 200) {
 
 // ── Admin check ─────────────────────────────────────────────────────────────
 
-async function isAdmin(supabase: ReturnType<typeof createClient>, userId: string): Promise<boolean> {
-  const { data } = await supabase
-    .from('profiles')
-    .select('role')
-    .eq('id', userId)
-    .single()
+/**
+ * The caller's role is resolved in one place: `public.current_user_role()`
+ * reads `public.profiles.role` for the caller (see
+ * supabase/migrations/20261129000000_profiles_rls_hardening.sql). The client
+ * carries the caller's own JWT, so the function runs as the caller.
+ */
+async function isAdmin(supabaseUser: ReturnType<typeof createClient>): Promise<boolean> {
+  const { data, error } = await supabaseUser.rpc('current_user_role')
 
-  return (data?.role as string) === 'admin'
+  if (error) {
+    console.error('Could not resolve the caller role:', error.message)
+    return false
+  }
+
+  return (data as string | null) === 'admin'
 }
 
 // ── Main handler ─────────────────────────────────────────────────────────────
@@ -69,7 +76,7 @@ Deno.serve(async (req) => {
   }
 
   // Verify caller is admin
-  const callerIsAdmin = await isAdmin(supabaseAdmin, user.id)
+  const callerIsAdmin = await isAdmin(supabaseUser)
   if (!callerIsAdmin) {
     return errorResponse('FORBIDDEN', 'Admin only', 403)
   }
@@ -100,6 +107,20 @@ Deno.serve(async (req) => {
   }
 
   // Step 1: Update profiles.role
+  // The rollback value is the role the database holds right now, not the JWT
+  // claim: the database is the source of truth and the claim can be stale.
+  const { data: previousProfile, error: previousProfileError } = await supabaseAdmin
+    .from('profiles')
+    .select('role')
+    .eq('id', userId)
+    .maybeSingle()
+
+  if (previousProfileError) {
+    return errorResponse('INTERNAL_ERROR', 'Failed to read the current profiles.role', 500)
+  }
+
+  const previousRole: 'athlete' | 'admin' = previousProfile?.role === 'admin' ? 'admin' : 'athlete'
+
   const { error: profileError } = await supabaseAdmin
     .from('profiles')
     .update({ role })
@@ -116,12 +137,14 @@ Deno.serve(async (req) => {
   })
 
   if (metaError) {
-    // Rollback: revert profiles.role
-    const currentRole = currentMetadata.role as string | undefined
+    // Rollback: revert profiles.role to the role it had in the database, but
+    // only if the row still holds the role this request wrote, so a change that
+    // happened in the meantime is never overwritten.
     await supabaseAdmin
       .from('profiles')
-      .update({ role: currentRole ?? 'athlete' })
+      .update({ role: previousRole })
       .eq('id', userId)
+      .eq('role', role)
 
     return errorResponse('INTERNAL_ERROR', 'Failed to update user_metadata, rolled back profiles.role', 500)
   }

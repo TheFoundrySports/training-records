@@ -17,5 +17,6 @@ vi.mock('@/lib/supabase', () => ({
         }),
       }),
     }),
+    rpc: vi.fn().mockResolvedValue({ data: null, error: null }),
   },
 }))

@@ -76,7 +76,7 @@ export function ResetPasswordPage() {
   const hasMinLength = password.length >= 8
   const hasUppercase = /[A-Z]/.test(password)
   const hasNumber = /\d/.test(password)
-  const hasSymbol = /[!@#$%^&*(),.?":{}|<>]/.test(password)
+  const hasSymbol = /[^A-Za-z\d\s]/.test(password)
 
   return (
     <main

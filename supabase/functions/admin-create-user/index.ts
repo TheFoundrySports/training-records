@@ -6,7 +6,12 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 }
 
-const MIN_PASSWORD_LENGTH = 8
+// Mirrors PASSWORD_REQUIREMENTS in src/features/auth/lib/password-validation.ts:
+// 8+ characters with an uppercase letter, a lowercase letter, a number and a
+// symbol (supabase/config.toml: password_requirements =
+// "lower_upper_letters_digits_symbols"). The symbol is any character that is
+// not a letter, a digit or whitespace, because the auth server accepts them all.
+const PASSWORD_REQUIREMENTS = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z\d\s]).{8,}$/
 
 function errorResponse(code: string, message: string, status: number) {
   return new Response(JSON.stringify({ error: { code, message } }), {
@@ -22,14 +27,22 @@ function jsonResponse(data: unknown, status = 200) {
   })
 }
 
-async function isAdmin(supabase: ReturnType<typeof createClient>, userId: string): Promise<boolean> {
-  const { data } = await supabase
-    .from('profiles')
-    .select('role')
-    .eq('id', userId)
-    .single()
+// The role is read from the database (public.profiles.role), not from the JWT claim.
+/**
+ * The caller's role is resolved in one place: `public.current_user_role()`
+ * reads `public.profiles.role` for the caller (see
+ * supabase/migrations/20261129000000_profiles_rls_hardening.sql). The client
+ * carries the caller's own JWT, so the function runs as the caller.
+ */
+async function isAdmin(supabaseUser: ReturnType<typeof createClient>): Promise<boolean> {
+  const { data, error } = await supabaseUser.rpc('current_user_role')
 
-  return (data?.role as string) === 'admin'
+  if (error) {
+    console.error('Could not resolve the caller role:', error.message)
+    return false
+  }
+
+  return (data as string | null) === 'admin'
 }
 
 async function sendCreationNotification(
@@ -88,7 +101,7 @@ Deno.serve(async (req) => {
     return errorResponse('UNAUTHORIZED', 'Invalid or expired token', 401)
   }
 
-  const callerIsAdmin = await isAdmin(supabaseAdmin, user.id)
+  const callerIsAdmin = await isAdmin(supabaseUser)
   if (!callerIsAdmin) {
     return errorResponse('FORBIDDEN', 'Admin only', 403)
   }
@@ -107,10 +120,14 @@ Deno.serve(async (req) => {
     return errorResponse('BAD_REQUEST', 'email is required', 400)
   }
 
-  if (!password || password.length < MIN_PASSWORD_LENGTH) {
+  if (!password) {
+    return errorResponse('WEAK_PASSWORD', 'Password is required', 400)
+  }
+
+  if (!PASSWORD_REQUIREMENTS.test(password)) {
     return errorResponse(
       'WEAK_PASSWORD',
-      `Password must be at least ${MIN_PASSWORD_LENGTH} characters`,
+      'Password must be 8+ characters with an uppercase letter, a lowercase letter, a number and a symbol',
       400,
     )
   }
