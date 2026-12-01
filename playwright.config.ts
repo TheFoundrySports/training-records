@@ -5,7 +5,7 @@ import { defineConfig, devices } from '@playwright/test'
  *
  * Projects:
  *   setup    — runs auth.setup.ts once to save .auth/athlete.json
- *   chromium — all specs run authenticated (depends on setup)
+ *   chromium — the nine feature specs, authenticated (depends on setup)
  *   anon     — auth.spec.ts unauthenticated tests (no storageState)
  *
  * Prerequisites:
@@ -42,7 +42,13 @@ export default defineConfig({
         storageState: '.auth/athlete.json',
       },
       dependencies: ['setup'],
-      testIgnore: [/auth\.spec\.ts/, /belt-progression\.spec\.ts/],
+      // The nine feature specs of this project, and nothing else. The a11y
+      // specs, the calendar spec, auth.setup.ts, auth.spec.ts and
+      // belt-progression.spec.ts each belong to their own project below, so
+      // collecting them here would run them a second time under the athlete
+      // storage state.
+      testMatch:
+        /\/(smoke|bjj-admin-techniques|bjj-dashboard\.d[12]|bjj-workout|garmin-import|load-workout|workout-type-picker|workout-with-format)\.spec\.ts$/,
     },
 
     // ── Unauthenticated tests ──────────────────────────────────────────────
