@@ -144,6 +144,25 @@ describe('CreateUserPage', () => {
     expect(await findByText(/user created/i)).toBeInTheDocument()
   })
 
+  it('shows the invite URL and warns when the email could not be sent', async () => {
+    const user = (await import('@testing-library/user-event')).default
+    mockCreateInvite.mockResolvedValueOnce({
+      success: true,
+      invite_url: 'https://app.example.com/accept-invite?token=xyz',
+      expires_at: '2026-05-30T00:00:00Z',
+      notification_sent: false,
+    })
+
+    const { getByLabelText, getByRole, findByText } = renderPage(makeQueryClient())
+
+    await user.type(getByLabelText(/email/i), 'invite@example.com')
+    await user.click(getByRole('button', { name: /send invite/i }))
+
+    expect(await findByText(/email could not be sent/i)).toBeInTheDocument()
+    // The invitation still exists, so the URL is still shown.
+    expect(screen.getByDisplayValue('https://app.example.com/accept-invite?token=xyz')).toBeInTheDocument()
+  })
+
   it('shows invite URL after createInvite succeeds', async () => {
     const user = (await import('@testing-library/user-event')).default
     mockCreateInvite.mockResolvedValueOnce({
