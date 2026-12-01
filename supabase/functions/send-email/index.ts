@@ -6,7 +6,10 @@
  * Used by other edge functions for password reset and notification emails.
  */
 
-import { Resend } from 'npm:resend'
+// Pinned to an exact version: this function runs with the service-role key
+// and the mail provider key, so the code that executes in production must not
+// depend on whatever is published at deploy time.
+import { Resend } from 'npm:resend@6.41.0'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
