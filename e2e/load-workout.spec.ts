@@ -14,20 +14,10 @@ import { test, expect } from './fixtures/pages.fixture'
  *     [0] Ring Muscle-up  — repScheme "9-7-5"
  *     [1] Squat Snatch    — repScheme "9-7-5"
  *
- * QUARANTINE — the "CrossFit - Amanda" test is disabled because the APP
- * crashes, not because the spec is stale:
- *
- *   Amanda carries a for_time payload, so selecting it renders movement
- *   rows. MovementRow calls useFormContext() (src/features/workouts/
- *   components/MovementFieldArray.tsx:24) but WorkoutFormPage renders the
- *   format section without a <FormProvider> (src/features/workouts/pages/
- *   WorkoutFormPage.tsx:469), so the context is null and React throws
- *   "Cannot destructure property 'register' of 'useFormContext(...)' as it
- *   is null." The router error boundary then replaces the whole page.
- *
- *   Bring it back by wrapping the form in <FormProvider {...form}> in
- *   WorkoutFormPage (or by passing register/setValue down instead of
- *   reading the form context) and deleting the test.skip() call.
+ * The "CrossFit - Amanda" test is enabled again: Amanda carries a for_time
+ * payload, so selecting it renders movement rows, and WorkoutFormPage now
+ * wraps its form in the app's <Form {...form}> provider, so MovementRow's
+ * useFormContext() call resolves.
  *
  * The second test loads a public WOD WITHOUT a WOD format ("Full Body
  * Strength", supabase/seed.sql workout-01). Without a format no format
@@ -36,10 +26,6 @@ import { test, expect } from './fixtures/pages.fixture'
  */
 test.describe('Load Workout from public library', () => {
   test('loads CrossFit - Amanda and pre-fills the form', async ({ workoutFormPage, page }) => {
-    // QUARANTINED: selecting a WOD with movements crashes the form (see the
-    // note above). The assertions below are kept verbatim for re-enablement.
-    test.skip(true, 'APP BUG: no FormProvider in WorkoutFormPage — movement rows crash the form')
-
     await workoutFormPage.gotoNew()
 
     // Open the picker modal

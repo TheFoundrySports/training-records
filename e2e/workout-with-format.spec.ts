@@ -11,30 +11,15 @@ import { test, expect } from './fixtures/pages.fixture'
  * to trigger React's onChange char-by-char, which populates the datalist
  * and fires onChange(id, name) on exact match.
  *
- * QUARANTINE — the two tests that add a movement are disabled because the
- * APP crashes, not because the spec is stale:
- *
- *   MovementRow calls useFormContext() (src/features/workouts/components/
- *   MovementFieldArray.tsx:24) but WorkoutFormPage renders the format
- *   section without a <FormProvider> (src/features/workouts/pages/
- *   WorkoutFormPage.tsx:469), so the context is null and React throws
- *   "Cannot destructure property 'register' of 'useFormContext(...)' as it
- *   is null." The router error boundary then replaces the whole page, so
- *   no movement row is ever rendered.
- *
- *   Bring them back by wrapping the form in <FormProvider {...form}> in
- *   WorkoutFormPage (or by passing register/setValue down instead of
- *   reading the form context) and deleting the test.skip() calls.
+ * The movement tests are enabled again: WorkoutFormPage now wraps its form in
+ * the app's <Form {...form}> provider, so MovementRow's useFormContext() call
+ * resolves and the movement rows render.
  */
 test.describe('Workout with WOD format', () => {
   test('selects "For Time" format and movement section appears', async ({
     workoutFormPage,
     page,
   }) => {
-    // QUARANTINED: rendering a movement row crashes the form (see the note
-    // above). The assertions below are kept verbatim for re-enablement.
-    test.skip(true, 'APP BUG: no FormProvider in WorkoutFormPage — movement rows crash the form')
-
     await workoutFormPage.gotoNew()
 
     // Select "For Time" format from the native WodFormatSelector <select>
@@ -63,10 +48,6 @@ test.describe('Workout with WOD format', () => {
     workoutFormPage,
     page,
   }) => {
-    // QUARANTINED: same app bug as the test above — the movement row never
-    // renders because the form crashes. Assertions kept verbatim.
-    test.skip(true, 'APP BUG: no FormProvider in WorkoutFormPage — movement rows crash the form')
-
     await workoutFormPage.gotoNew()
 
     await workoutFormPage.fillTitle('Test For Time Workout')
