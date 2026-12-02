@@ -13,6 +13,16 @@ import { test, expect } from './fixtures/pages.fixture'
  *   movements:
  *     [0] Ring Muscle-up  — repScheme "9-7-5"
  *     [1] Squat Snatch    — repScheme "9-7-5"
+ *
+ * The "CrossFit - Amanda" test is enabled again: Amanda carries a for_time
+ * payload, so selecting it renders movement rows, and WorkoutFormPage now
+ * wraps its form in the app's <Form {...form}> provider, so MovementRow's
+ * useFormContext() call resolves.
+ *
+ * The second test loads a public WOD WITHOUT a WOD format ("Full Body
+ * Strength", supabase/seed.sql workout-01). Without a format no format
+ * section — and therefore no movement row — is rendered, so that path works
+ * today and stays covered.
  */
 test.describe('Load Workout from public library', () => {
   test('loads CrossFit - Amanda and pre-fills the form', async ({ workoutFormPage, page }) => {
@@ -54,13 +64,21 @@ test.describe('Load Workout from public library', () => {
     await workoutFormPage.saveAndExpectSuccess()
   })
 
-  test('can select a different workout from the modal', async ({ workoutFormPage }) => {
+  test('can select a different workout from the modal', async ({ workoutFormPage, page }) => {
     await workoutFormPage.gotoNew()
 
     const modal = await workoutFormPage.openLoadWorkoutModal()
-    await modal.search('Diane')
-    await modal.selectWod('CrossFit - Diane')
+    await modal.search('Full Body Strength')
+    await modal.selectWod('Full Body Strength')
 
-    await expect(workoutFormPage.titleInput).toHaveValue('CrossFit - Diane')
+    // The selected WOD pre-fills the form (WorkoutFormPage.handlePublicWodSelect)
+    await expect(workoutFormPage.titleInput).toHaveValue('Full Body Strength')
+    await expect(workoutFormPage.wodTextInput).toHaveValue(/comprehensive full-body workout/i)
+    await expect(workoutFormPage.durationInput).toHaveValue('45')
+
+    // "Full Body Strength" has no WOD format, so no format section is rendered
+    // and the WOD Format select keeps its empty option.
+    await expect(workoutFormPage.wodFormatSelect).toHaveValue('')
+    await expect(page.getByTestId('wod-form-section-for-time-payload')).toHaveCount(0)
   })
 })

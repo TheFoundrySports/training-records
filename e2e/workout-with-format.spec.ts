@@ -10,6 +10,10 @@ import { test, expect } from './fixtures/pages.fixture'
  * target it precisely within a movement-row and use pressSequentially()
  * to trigger React's onChange char-by-char, which populates the datalist
  * and fires onChange(id, name) on exact match.
+ *
+ * The movement tests are enabled again: WorkoutFormPage now wraps its form in
+ * the app's <Form {...form}> provider, so MovementRow's useFormContext() call
+ * resolves and the movement rows render.
  */
 test.describe('Workout with WOD format', () => {
   test('selects "For Time" format and movement section appears', async ({
@@ -91,8 +95,10 @@ test.describe('Workout with WOD format', () => {
 
     await workoutFormPage.fillTitle('Empty Movements Test')
 
-    // Select for_time but add NO movements
-    await page.getByLabel('WOD Format').selectOption('for_time')
+    // Select for_time but add NO movements. The format section renders, but
+    // with an empty movement list — no movement row, so no crash.
+    await workoutFormPage.selectWodFormat('for_time')
+    await expect(page.getByTestId('wod-form-section-for-time-payload')).toBeVisible()
 
     // Attempt to save
     await workoutFormPage.save()
@@ -100,5 +106,9 @@ test.describe('Workout with WOD format', () => {
     // Should NOT navigate away — Zod validation requires at least 1 movement.
     // WorkoutFormPage.gotoNew() lands on /workouts/new/crossfit, not the picker route.
     await expect(page).toHaveURL('/workouts/new/crossfit')
+
+    // The form reports the invalid payload instead of saving
+    // (WorkoutFormPage.tsx:161 — "WOD payload is invalid").
+    await workoutFormPage.expectRootError('WOD payload is invalid')
   })
 })

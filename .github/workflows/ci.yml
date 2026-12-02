@@ -95,3 +95,89 @@ jobs:
 
       - name: Calendar E2E tests
         run: pnpm exec playwright test e2e/calendar.e2e.spec.ts --project=calendar-e2e
+
+  e2e:
+    name: E2E
+    # Pinned: ubuntu-latest now resolves to ubuntu26.04, which Playwright 1.60
+    # cannot install browsers on, so the install step kills the whole job.
+    # Unpin when the Playwright version in package.json supports it.
+    runs-on: ubuntu-24.04
+
+    # The job runs repository code on the runner, so the default token scope is
+    # not needed: it only has to read the repository.
+    permissions:
+      contents: read
+
+    env:
+      VITE_SUPABASE_URL: http://127.0.0.1:54321
+      VITE_SUPABASE_ANON_KEY: sb_publishable_ACJWlzQHlZjBrEguHvfOxg_3BJgxAaH
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright browsers
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Set up Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.102.0
+
+      - name: Start Supabase local stack
+        run: supabase start
+
+      - name: Reset database and seed reference data
+        run: supabase db reset
+
+      - name: Seed test users
+        run: bash scripts/seed-users.sh
+
+      # The public-WOD specs open the exercise picker, which calls the exercises
+      # Edge Function through the Vite proxy (/api/v1 -> SUPABASE_URL/functions/v1),
+      # so the runtime has to be serving it before the tests run.
+      # The local Edge Runtime injects SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY
+      # from the running stack, so it needs no env file. supabase/.env.local is
+      # gitignored and does not exist in CI, and passing --env-file for a missing
+      # file makes the runtime refuse to start at all.
+      - name: Serve the edge function the public-WOD specs call
+        run: |
+          if [ -f supabase/.env.local ]; then
+            nohup supabase functions serve exercises --env-file supabase/.env.local > /tmp/functions-serve.log 2>&1 &
+          else
+            nohup supabase functions serve exercises > /tmp/functions-serve.log 2>&1 &
+          fi
+          for attempt in $(seq 1 60); do
+            # The function answers 401 to a request without an Authorization
+            # header ("Missing auth token"), which proves the runtime is
+            # serving it; a function that is not being served is a 404 from
+            # the gateway, so 404 never counts as ready.
+            status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
+              -H "apikey: ${VITE_SUPABASE_ANON_KEY}" \
+              "http://127.0.0.1:54321/functions/v1/exercises" || true)"
+            if [ "$status" = "200" ] || [ "$status" = "401" ]; then
+              echo "the edge runtime is serving exercises"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::the edge runtime did not start serving exercises"
+          cat /tmp/functions-serve.log
+          exit 1
+
+      # The admin project does not exist yet; --project=admin joins this
+      # command when it lands.
+      - name: Run E2E tests
+        run: pnpm exec playwright test --project=anon --project=chromium --reporter=list

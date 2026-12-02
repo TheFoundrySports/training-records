@@ -121,7 +121,7 @@ tests and its docs, merged through pull requests.
 
 | ID | Spec | Task | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T0 | S2, S5 | Triage the dormant `chromium` project against the local stack: one verdict per spec (keep, fix, quarantine), and fix the collection bugs (`auth.setup.ts` has no `testMatch` in that project; `calendar.e2e.spec.ts` matches two projects) | inline | pending |
+| T0 | S2, S5 | Triage the dormant `chromium` project against the local stack: one verdict per spec (keep, fix, quarantine), and fix the collection bugs (`auth.setup.ts` has no `testMatch` in that project; `calendar.e2e.spec.ts` matches two projects) | inline | `b257fbb`, `4e13b0b`, `bb3d5e1`, `bdc1b43`, `a39336e` |
 | T1 | S1, S2 | Playwright wiring: `e2e/auth.setup.ts` emits one storage state per role, a new `admin` project carries the admin state, the `anon` project's `testMatch` covers the new unauthenticated specs, and every new spec gets an explicit `testMatch` so the `chromium` project — which matches everything — does not collect it a second time under the wrong storage state | inline | pending |
 | T2 | S1 | Page objects for the new flows, following `e2e/pages/login.page.ts` and the `e2e/fixtures/pages.fixture.ts` wiring | inline | pending |
 | T3 | S1 | `e2e/register.spec.ts`: public sign-up, log in, the role resolved from the database, the session survives a reload | inline | pending |
@@ -134,6 +134,91 @@ tests and its docs, merged through pull requests.
 
 T0 is the gate: T8 turns the `chromium` project on, so its specs have to have a
 verdict first, or every pull request goes red.
+
+## Triage — the nine dormant specs, observed
+
+First run of the suite in CI (PR #136, run 46856794143, `e2e` job, 2026-12-02):
+**20 passed, 26 failed, 1 skipped** across the `anon` and `chromium` projects.
+
+| Spec | Observed | Verdict | Cause, as observed |
+| --- | --- | --- | --- |
+| `e2e/auth.spec.ts` (`anon`) | 4/4 pass | keep | — the login flow works: valid credentials land on `/workouts`, a wrong password shows the error, and both protected routes redirect to `/login` |
+| `e2e/workout-type-picker.spec.ts` | 8/8 pass | keep | — |
+| `e2e/smoke.spec.ts` | 1 pass, 2 fail | fix | create and delete wait for `getByLabel('Title')`: `clickLogWorkout()` now lands on the type picker, not the form. The edit test still passes |
+| `e2e/workout-with-format.spec.ts` | 1 pass, 2 fail | fix + quarantine (2 of 3) | the form CRASHES when a movement row renders: `MovementRow` calls `useFormContext()` (`MovementFieldArray.tsx:24`) but `WorkoutFormPage` renders the format section with no `<FormProvider>` (`WorkoutFormPage.tsx:469`), so React throws and the error boundary replaces the page. The third test passes and was strengthened |
+| `e2e/load-workout.spec.ts` | 0 pass, 2 fail | fix + quarantine (1 of 2) | the same crash: "CrossFit - Amanda" carries a `wod_format`, so the format section renders and takes the page down. The second test now loads a public WOD without a format, which works today |
+| `e2e/garmin-import.spec.ts` | 0 pass, 2 fail | fix | same path, plus the mocked rows still use `time_in_hr_zone` where the code reads `hr_zone_1..5_seconds`, and `garmin_activity_id` where `ImportResult` is camelCase |
+| `e2e/bjj-workout.spec.ts` | 0 pass, 5 fail | fix | the route `/workouts/bjj/new` no longer exists (it is `/bjj/new`); the heading is "Log your BJJ workout" and the save button is "Save workout" |
+| `e2e/bjj-dashboard.d1.spec.ts` | 2 pass, 3 fail, 1 skip | fix | the time presets are tabs labelled "7 days", not buttons named "7d"; the widget count is 4 for an athlete because Roll Flow is admin-only |
+| `e2e/bjj-dashboard.d2.spec.ts` | 0 pass, 5 fail | fix | the headings are "Recently practiced techniques" and "Flujo de rollos"; Roll Flow is admin-gated; the `span-6` assertion assumes an admin session |
+| `e2e/bjj-admin-techniques.spec.ts` | 0 pass, 5 fail | investigate | no "BJJ Techniques" heading renders, and the athlete who navigates to `/admin/bjj-techniques` **stays on that URL** instead of being redirected to `/` |
+
+### Where the triage landed
+
+Every spec of the nine now runs, and every failure that is left is a deliberate quarantine with a stated reason.
+
+| Spec | Final | What it took |
+| --- | --- | --- |
+| `e2e/auth.spec.ts` (`anon`) | 4/4 pass | unchanged |
+| `e2e/workout-type-picker.spec.ts` | 8/8 pass | unchanged |
+| `e2e/smoke.spec.ts` | 3/3 pass | the create and delete flows now go through the type picker |
+| `e2e/workout-with-format.spec.ts` | 3/3 pass | the app fix below, and the format select is the real `WOD Format` control |
+| `e2e/load-workout.spec.ts` | 2/2 pass | the app fix below |
+| `e2e/garmin-import.spec.ts` | 2/2 pass | the mocks now carry the shapes the app reads (`garminActivityId`, `hr_zone_N_seconds`), and the panel assertion is real: no panel before the import, panel after |
+| `e2e/bjj-workout.spec.ts` | 5/5 pass | the route is `/bjj/new`; the save button is "Save workout" and stays disabled until the prefilled rolls are confirmed |
+| `e2e/bjj-dashboard.d1.spec.ts` | 5 pass, 1 quarantined | the presets are tabs; the athlete grid is 4 widgets; the admin-only fifth widget needs an admin session, which does not exist yet |
+| `e2e/bjj-dashboard.d2.spec.ts` | 2 pass, 3 quarantined | the headings are "Recently practiced techniques", "Technique types", "Role balance" and "Roll outcomes"; the Roll Flow widget and its `span-6` cell are admin-only |
+| `e2e/bjj-admin-techniques.spec.ts` | 5/5 pass | the role defect below, plus the names are scoped to the row and to the dialog, and the athlete lands on `/workouts` |
+
+The four quarantined assertions are the ones that need an ADMIN session: the fifth dashboard widget, the Roll Flow heading, the
+Roll Flow widget and its `span-6` cell. They come back with the `admin` Playwright project and the admin storage state (T1).
+
+### The one that was not plain drift
+
+`e2e/bjj-admin-techniques.spec.ts` expected `AdminRoute` to send a non-admin to `/`. The observed URL after the redirect
+attempt was `/admin/bjj-techniques`, and the admin page rendered no heading either.
+
+It was neither drift nor an authorization gap. The role lookup SUCCEEDED and its result was discarded: React StrictMode
+double-invokes effects in development, the first run marked the token as "already looked up" before awaiting the lookup, and
+its cleanup made the result be dropped - so the second run skipped the lookup entirely. The role never resolved, `AdminRoute`
+rendered nothing (it fails CLOSED: no admin UI, and the admin-only reads are RLS-protected), and no redirect ever ran.
+Production has no double-invoke, which is why it shipped. Fixed in `aef3370`; the independent verifier confirmed the fix and
+every invariant around it.
+
+## App bugs the triage found
+
+The triage is not only about the specs. Three defects in the app surfaced, and the first one is a product bug, not a test
+problem.
+
+### The WOD form crashed on any movement row - FIXED
+
+`MovementRow` reads the form through `useFormContext()` (`src/features/workouts/components/MovementFieldArray.tsx:24`), but
+`WorkoutFormPage` rendered the format section - which contains the movement rows - with no `<FormProvider>` around it
+(`src/features/workouts/pages/WorkoutFormPage.tsx:469`). React throws `TypeError: Cannot destructure property 'register' of
+'useFormContext(...)' as it is null` and the router error boundary replaces the whole page. The unit test for that component
+wraps it in a `FormProvider` itself (`MovementFieldArray.test.tsx:25`), which is why the unit suite was green while the page
+was dead.
+
+Consequence: the For Time and AMRAP WOD flows, and loading any public WOD that carries a `wod_format`, were unusable in the
+app. The change that introduced it is `93ee0b3` (April 2026); the page has never had a `FormProvider`.
+
+**Fixed**: `WorkoutFormPage` now wraps its form in the app's own `<Form {...form}>` (`src/components/ui/form.tsx`), the same
+convention the four other form pages in this repository use - `BJJWorkoutFormPage`, `ExerciseFormPage`, `AISettingsPage` and
+`BJJTechniqueFormPage`. The three specs that were quarantined on this are enabled again, with their assertions untouched.
+
+### The Garmin metrics panel only appears after a reload - still open
+
+`WorkoutDetailPage.tsx:89` claims the `garmin_activities` query "will refetch on next render cycle". It does not: react-query
+v5 does not refetch on re-render, so the panel stays hidden after an import until the page is reloaded. The import spec
+pins the behaviour as it is, with a `page.reload()` and a comment.
+
+### Clearing the BJJ duration leaves the form invalid - still open
+
+On `/bjj/new` the duration field is prefilled with 90. Clearing it makes the input re-display 90 while the form state is
+empty, so the action bar says "Check the session duration." and the save button stays disabled - and re-typing the same
+number fires no input event, so the form stays invalid. The field's `onChange` sends `undefined` for an empty string, and
+react-hook-form clears the value while `useWatch` falls back to the default. The old spec hid it (`fill('')` then `fill('90')`,
+and the second fill is a no-op because the input already shows 90); the spec now sets a different duration and says why.
 
 ## Log
 
@@ -148,3 +233,13 @@ verdict first, or every pull request goes red.
 - L9 (2026-12-01) - evidence: the local Supabase stack is not running on this machine (`docker ps --filter name=supabase` is empty), so T0 needs `supabase start` before the triage can run
 - L10 (2026-12-01) - decision: the tracking issue is #134, so every commit can carry its ticket number
 - L11 (2026-12-01) - evidence: the native review of this document (readability lens) approved it and raised three informational findings, all now closed in the text: the CI command did not select the `admin` project (R2-001), the reset spec did not carry the failure-path rule of S3 (R2-002), and the document described the CI job in the present tense while every task was pending (R2-003)
+- L12 (2026-12-02) - evidence: the first CI run of the suite (PR #136) collected 47 tests across 11 files and reported 20 passed, 26 failed, 1 skipped. The `anon` project's four login tests all pass
+- L13 (2026-12-02) - evidence: the `chromium` project collected 56 tests in 17 files before the allow-list and 43 in 10 after it, and the Garmin spec aborted collection for the whole project until its `__dirname` was resolved as an ES module
+- L14 (2026-12-02) - decision: the triage table above records what was observed, not what the code reading predicted. Two predictions were wrong - `load-workout` and `workout-with-format` were expected to pass and they do not - and one prediction was right for the wrong reason: the admin techniques spec stays on the admin URL, which is a possible authorization gap and not ordinary drift
+- L15 (2026-12-02) - evidence: the local Supabase stack could not start while another application held port 54321, and the local Playwright run needs port 5173, which the ddev router holds. The triage was therefore taken from the CI run, which is the environment the specs have to pass in
+- L16 (2026-12-02) - evidence: the port is now configurable (`PLAYWRIGHT_PORT`, default 5173), so a local run can use a free port while another application holds 5173
+- L17 (2026-12-02) - decision: the role resolution was broken in the development build, and the E2E suite is what showed it. React StrictMode double-invokes effects, the first run's lookup result was discarded, and the second run skipped the lookup because the token was already marked - so the role never resolved and the admin area rendered nothing. Fixed in `aef3370`; the native review was declined for that candidate and an independent verifier covered it instead
+- L18 (2026-12-02) - evidence: the triage table above was corrected after the first fixes ran. Two of the four workout-domain specs were not failing on stale assumptions: the app itself crashes when a movement row renders, which makes the For Time and AMRAP flows and every public WOD with a format unusable. The three affected specs are quarantined, not weakened
+- L19 (2026-12-02) - decision: the crash is fixed in the app, not worked around in the specs. `WorkoutFormPage` now wraps its form in the app's own `<Form {...form}>` provider, the convention the four other form pages use, and the three quarantined specs are enabled again with their assertions untouched
+- L20 (2026-12-02) - evidence: all nine dormant specs now run. The four that stay quarantined need an ADMIN session - the fifth dashboard widget, the Roll Flow heading, the Roll Flow widget and its span-6 cell - and no admin storage state exists yet, which is T1
+- L21 (2026-12-02) - evidence: a third app defect showed up while the BJJ specs were realigned: clearing the BJJ duration field leaves the form invalid while the input still shows the old value. It is recorded, not fixed
