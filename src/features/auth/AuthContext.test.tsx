@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, render, waitFor } from '@testing-library/react'
 import type { RenderResult } from '@testing-library/react'
+import { StrictMode } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { AuthProvider, useAuth } from './AuthContext'
 
@@ -42,7 +43,9 @@ function makeSession(jwtRole?: string): Session {
 
 let authStateCallback: AuthStateCallback | null = null
 
-async function renderAuth(): Promise<{ state: { current: AuthState | null } } & RenderResult> {
+async function renderAuth(
+  options: { strict?: boolean } = {},
+): Promise<{ state: { current: AuthState | null } } & RenderResult> {
   const state: { current: AuthState | null } = { current: null }
 
   function Probe() {
@@ -50,13 +53,15 @@ async function renderAuth(): Promise<{ state: { current: AuthState | null } } & 
     return null
   }
 
+  const tree = (
+    <AuthProvider>
+      <Probe />
+    </AuthProvider>
+  )
+
   let utils!: RenderResult
   await act(async () => {
-    utils = render(
-      <AuthProvider>
-        <Probe />
-      </AuthProvider>,
-    )
+    utils = render(options.strict ? <StrictMode>{tree}</StrictMode> : tree)
   })
 
   return { state, ...utils }
@@ -92,6 +97,51 @@ describe('AuthProvider', () => {
     expect(mockRpc).toHaveBeenCalledWith('current_user_role')
     expect(state.current?.role).toBe('admin')
     expect(state.current?.user).toBe(session.user)
+  })
+
+  it('resolves the role in StrictMode, where React runs the effect twice', async () => {
+    const session = makeSession('athlete')
+    mockGetSession.mockResolvedValue({ data: { session } })
+    mockRpc.mockResolvedValue({ data: 'admin', error: null })
+
+    // React StrictMode runs the effect of the provider twice in development.
+    // The lookup that the first run started must not be lost with it: the
+    // role has to be resolved all the same.
+    const { state } = await renderAuth({ strict: true })
+
+    await waitFor(() => expect(state.current?.isRoleResolved).toBe(true))
+
+    expect(state.current?.role).toBe('admin')
+    // The database is asked once for the token: the second run waits for the
+    // lookup of the first one instead of starting a second one.
+    expect(mockRpc).toHaveBeenCalledTimes(1)
+  })
+
+  it('never gives a different user the role of the previous one in StrictMode', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const session = makeSession()
+    mockGetSession.mockResolvedValue({ data: { session } })
+    mockRpc.mockResolvedValue({ data: 'admin', error: null })
+
+    const { state } = await renderAuth({ strict: true })
+    await waitFor(() => expect(state.current?.role).toBe('admin'))
+
+    const otherUser = {
+      ...session,
+      access_token: 'other-token',
+      user: { ...session.user, id: 'user-2', email: 'other@example.com' },
+    } as Session
+
+    mockRpc.mockResolvedValue({ data: null, error: { message: 'network down' } })
+    await act(async () => {
+      authStateCallback?.('SIGNED_IN', otherUser)
+    })
+
+    // The second run of the effect must not hand the role of the first user
+    // to the second one either.
+    await waitFor(() => expect(mockRpc).toHaveBeenCalledTimes(3))
+    expect(state.current?.role).toBeNull()
+    expect(consoleError).toHaveBeenCalled()
   })
 
   it('publishes the session without waiting for the role', async () => {

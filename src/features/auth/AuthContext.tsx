@@ -50,7 +50,10 @@ async function fetchCurrentUserRole(): Promise<RoleLookup> {
   let timer: ReturnType<typeof setTimeout> | undefined
 
   const timeout = new Promise<{ data: unknown; error: { message: string } }>((resolve) => {
-    timer = setTimeout(() => resolve({ data: null, error: { message: 'timeout' } }), ROLE_LOOKUP_TIMEOUT_MS)
+    timer = setTimeout(
+      () => resolve({ data: null, error: { message: 'timeout' } }),
+      ROLE_LOOKUP_TIMEOUT_MS,
+    )
   })
 
   try {
@@ -73,6 +76,24 @@ async function fetchCurrentUserRole(): Promise<RoleLookup> {
 /** A transient failure must not cost the user their role until the next token refresh. */
 const RETRY_DELAY_MS = 250
 
+/**
+ * A role lookup that belongs to one session.
+ *
+ * The lookup is shared: every effect run that sees the same access token
+ * waits for the same answer, so the database is asked once per token even
+ * when React runs the effect twice (StrictMode, in development).
+ */
+interface RoleLookupTask {
+  /** The access token the lookup belongs to. */
+  token: string
+  /** The user the lookup was started for. */
+  userId: string
+  /** True when the role that is applied right now belongs to that same user. */
+  isSameUser: boolean
+  /** The lookup itself. It never rejects: a failure is part of the answer. */
+  promise: Promise<RoleLookup>
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
   const [role, setRole] = useState<UserRole | null>(null)
@@ -82,12 +103,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const sessionRef = useRef<Session | null>(null)
   const lookedUpTokenRef = useRef<string | null>(null)
   const userIdRef = useRef<string | null>(null)
+  const roleLookupRef = useRef<RoleLookupTask | null>(null)
+  // The mount flag lives in a ref, not in the body of the effect: React
+  // StrictMode runs the effect twice, and a flag that belongs to one run is
+  // false by the time its awaited lookup answers.
+  const mountedRef = useRef(false)
 
   useEffect(() => {
-    let isMounted = true
+    mountedRef.current = true
+
     let pendingLookup: ReturnType<typeof setTimeout> | undefined
     let pendingRetry: ReturnType<typeof setTimeout> | undefined
-    let latestLookup = 0
+    let resolveRetry: (() => void) | undefined
     let latestRefresh = 0
     let authEvents = 0
 
@@ -96,13 +123,77 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setRole(nextRole)
     }
 
+    /**
+     * Starts the role lookup for a session and shares it.
+     *
+     * The answer is waited for by whoever holds the task, so the run of the
+     * effect that started the lookup is not the only one that can apply it.
+     */
+    const startRoleLookup = (nextSession: Session): RoleLookupTask => {
+      const token = nextSession.access_token
+      const userId = nextSession.user.id
+
+      // A refreshed token for the SAME user must not lose the role when the
+      // lookup fails (a transient error would hide the admin menu), but a
+      // DIFFERENT user must never inherit the role of the previous one.
+      const isSameUser = userIdRef.current === userId
+
+      const promise = (async () => {
+        let lookup = await fetchCurrentUserRole()
+
+        // One retry: a transient network error must not leave the user without
+        // a role until the next token refresh.
+        if (!lookup.ok && mountedRef.current && sessionRef.current?.access_token === token) {
+          await new Promise<void>((resolve) => {
+            resolveRetry = resolve
+            pendingRetry = setTimeout(() => {
+              pendingRetry = undefined
+              resolveRetry = undefined
+              resolve()
+            }, RETRY_DELAY_MS)
+          })
+
+          // The session moved on while the retry waited: this answer is not
+          // wanted any more.
+          if (!mountedRef.current || sessionRef.current?.access_token !== token) return lookup
+
+          lookup = await fetchCurrentUserRole()
+        }
+
+        return lookup
+      })()
+
+      const task: RoleLookupTask = { token, userId, isSameUser, promise }
+      roleLookupRef.current = task
+      return task
+    }
+
+    /**
+     * Applies the answer of a lookup, when it still belongs to the session
+     * that is current.
+     */
+    const applyLookup = async (task: RoleLookupTask) => {
+      const lookup = await task.promise
+
+      // The provider is gone, or the session moved on to another token: the
+      // answer belongs to a session that is no longer the current one.
+      if (!mountedRef.current) return
+      if (sessionRef.current?.access_token !== task.token) return
+
+      applyRole(lookup.ok ? lookup.role : task.isSameUser ? roleRef.current : null)
+      userIdRef.current = task.userId
+      setIsRoleResolved(true)
+    }
+
     const applySession = async (nextSession: Session | null) => {
+      if (!mountedRef.current) return
+
       if (!nextSession) {
-        if (!isMounted) return
         roleRef.current = null
         sessionRef.current = null
         lookedUpTokenRef.current = null
         userIdRef.current = null
+        roleLookupRef.current = null
         setSession(null)
         setRole(null)
         setIsRoleResolved(false)
@@ -115,14 +206,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // The lookup that is already in flight must not be invalidated, or the
       // role would never resolve.
       if (nextSession.access_token === lookedUpTokenRef.current) {
-        if (!isMounted) return
         setSession(nextSession)
+
+        // The answer of the running lookup is applied by whoever waits for it.
+        // The run of the effect that started it can be gone already (React
+        // StrictMode runs the effect twice), and the role must not be lost
+        // with it.
+        const task = roleLookupRef.current
+        if (task && task.token === nextSession.access_token) {
+          void applyLookup(task)
+        }
         return
       }
-
-      const lookupId = ++latestLookup
-
-      lookedUpTokenRef.current = nextSession.access_token
 
       // The session is published before the role is resolved: the lookup is
       // bounded by its timeout, and the session must never wait behind it. The
@@ -131,31 +226,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setSession(nextSession)
       setIsLoading(false)
 
-      // A refreshed token for the SAME user must not lose the role when the
-      // lookup fails (a transient error would hide the admin menu), but a
-      // DIFFERENT user must never inherit the role of the previous one.
-      const isSameUser = userIdRef.current === nextSession.user.id
-
-      let lookup = await fetchCurrentUserRole()
-
-      // One retry: a transient network error must not leave the user without a
-      // role until the next token refresh.
-      if (!lookup.ok && isMounted && lookupId === latestLookup) {
-        await new Promise<void>((resolve) => {
-          pendingRetry = setTimeout(resolve, RETRY_DELAY_MS)
-        })
-        pendingRetry = undefined
-        if (isMounted && lookupId === latestLookup) {
-          lookup = await fetchCurrentUserRole()
-        }
-      }
-
-      // A newer session (or a newer lookup) already won: drop this answer.
-      if (!isMounted || lookupId !== latestLookup) return
-
-      applyRole(lookup.ok ? lookup.role : isSameUser ? roleRef.current : null)
-      userIdRef.current = nextSession.user.id
-      setIsRoleResolved(true)
+      const task = startRoleLookup(nextSession)
+      lookedUpTokenRef.current = nextSession.access_token
+      void applyLookup(task)
     }
 
     // The database decides the role, so a promotion or a demotion must not wait
@@ -172,7 +245,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // A newer refresh won, the session changed while the lookup was in
       // flight, or the lookup failed: keep what we have rather than applying a
       // role that belongs to another session.
-      if (!isMounted || !lookup.ok || refreshId !== latestRefresh) return
+      if (!mountedRef.current || !lookup.ok || refreshId !== latestRefresh) return
       if (sessionRef.current?.access_token !== token) return
       applyRole(lookup.role)
     }
@@ -190,7 +263,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return applySession(session)
       })
       .catch(() => {
-        if (isMounted) setIsLoading(false)
+        if (mountedRef.current) setIsLoading(false)
       })
 
     // Listen to auth state changes
@@ -209,9 +282,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('focus', onFocus)
 
     return () => {
-      isMounted = false
+      mountedRef.current = false
       if (pendingLookup !== undefined) clearTimeout(pendingLookup)
-      if (pendingRetry !== undefined) clearTimeout(pendingRetry)
+      if (pendingRetry !== undefined) {
+        clearTimeout(pendingRetry)
+        pendingRetry = undefined
+      }
+      // The retry must not wait for a timer that will never fire: the lookup
+      // that waits for it has to end with the provider.
+      if (resolveRetry !== undefined) {
+        resolveRetry()
+        resolveRetry = undefined
+      }
       window.removeEventListener('focus', onFocus)
       subscription.unsubscribe()
     }
