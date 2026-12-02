@@ -416,4 +416,315 @@ describe('AuthProvider', () => {
 
     expect(state.current?.role).toBeNull()
   })
+
+  // ── The invariants of the role lookup ──────────────────────────────────────
+
+  // A state update of React has to settle before the assertions read it.
+  const settle = async () => {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30))
+    })
+  }
+
+  it('resolves the role after a failed lookup in StrictMode, and asks the database twice', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockGetSession.mockResolvedValue({ data: { session: makeSession() } })
+    mockRpc.mockResolvedValueOnce({ data: null, error: { message: 'network down' } })
+    mockRpc.mockResolvedValueOnce({ data: 'athlete', error: null })
+
+    const { state } = await renderAuth({ strict: true })
+
+    await waitFor(() => expect(state.current?.isRoleResolved).toBe(true))
+
+    expect(state.current?.role).toBe('athlete')
+    // The lookup that failed is retried once, and the retry belongs to the
+    // lookup that is shared by both runs of the effect: the database is
+    // asked exactly twice, not once per run of the effect.
+    expect(mockRpc).toHaveBeenCalledTimes(2)
+    expect(consoleError).toHaveBeenCalled()
+  })
+
+  it('clears the session and the role when the user signs out while the lookup is in flight', async () => {
+    let resolveRpc: (value: { data: string; error: null }) => void = () => {}
+    mockGetSession.mockResolvedValue({ data: { session: makeSession() } })
+    mockRpc.mockReturnValue(
+      new Promise((resolve) => {
+        resolveRpc = resolve
+      }),
+    )
+
+    const { state } = await renderAuth({ strict: true })
+    await waitFor(() => expect(mockRpc).toHaveBeenCalled())
+
+    await act(async () => {
+      authStateCallback?.('SIGNED_OUT', null)
+    })
+    await act(async () => {
+      resolveRpc({ data: 'admin', error: null })
+    })
+    await settle()
+
+    // The answer of the lookup belongs to the session that was signed out:
+    // it must not bring the role back.
+    expect(state.current?.session).toBeNull()
+    expect(state.current?.user).toBeNull()
+    expect(state.current?.role).toBeNull()
+    expect(state.current?.isRoleResolved).toBe(false)
+  })
+
+  it('clears the session, the user and the role when the user signs out', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: makeSession() } })
+    mockRpc.mockResolvedValue({ data: 'admin', error: null })
+
+    const { state } = await renderAuth()
+    await waitFor(() => expect(state.current?.role).toBe('admin'))
+    expect(state.current?.session).not.toBeNull()
+
+    await act(async () => {
+      authStateCallback?.('SIGNED_OUT', null)
+    })
+    await settle()
+
+    expect(state.current?.session).toBeNull()
+    expect(state.current?.user).toBeNull()
+    expect(state.current?.role).toBeNull()
+    expect(state.current?.isRoleResolved).toBe(false)
+  })
+
+  it('clears the session, the user and the role when the user signs out in StrictMode', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: makeSession() } })
+    mockRpc.mockResolvedValue({ data: 'admin', error: null })
+
+    const { state } = await renderAuth({ strict: true })
+    await waitFor(() => expect(state.current?.role).toBe('admin'))
+    expect(state.current?.session).not.toBeNull()
+
+    await act(async () => {
+      authStateCallback?.('SIGNED_OUT', null)
+    })
+    await settle()
+
+    expect(state.current?.session).toBeNull()
+    expect(state.current?.user).toBeNull()
+    expect(state.current?.role).toBeNull()
+    expect(state.current?.isRoleResolved).toBe(false)
+  })
+
+  it('never gives a different user the role of the previous one after a sign-out', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const session = makeSession()
+    mockGetSession.mockResolvedValue({ data: { session } })
+    mockRpc.mockResolvedValue({ data: 'admin', error: null })
+
+    const { state } = await renderAuth()
+    await waitFor(() => expect(state.current?.role).toBe('admin'))
+
+    await act(async () => {
+      authStateCallback?.('SIGNED_OUT', null)
+    })
+    await settle()
+    expect(state.current?.role).toBeNull()
+
+    const otherUser = {
+      ...session,
+      access_token: 'other-token',
+      user: { ...session.user, id: 'user-2', email: 'other@example.com' },
+    } as Session
+
+    // The database cannot answer for the second user: the role of the first
+    // one must not be handed over to it.
+    mockRpc.mockResolvedValue({ data: null, error: { message: 'network down' } })
+    await act(async () => {
+      authStateCallback?.('SIGNED_IN', otherUser)
+    })
+
+    await waitFor(() => expect(mockRpc).toHaveBeenCalledTimes(3))
+    expect(state.current?.role).toBeNull()
+    expect(state.current?.user?.id).toBe('user-2')
+    expect(consoleError).toHaveBeenCalled()
+  })
+
+  it('never gives a different user the role of the previous one after a sign-out in StrictMode', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const session = makeSession()
+    mockGetSession.mockResolvedValue({ data: { session } })
+    mockRpc.mockResolvedValue({ data: 'admin', error: null })
+
+    const { state } = await renderAuth({ strict: true })
+    await waitFor(() => expect(state.current?.role).toBe('admin'))
+
+    await act(async () => {
+      authStateCallback?.('SIGNED_OUT', null)
+    })
+    await settle()
+    expect(state.current?.role).toBeNull()
+
+    const otherUser = {
+      ...session,
+      access_token: 'other-token',
+      user: { ...session.user, id: 'user-2', email: 'other@example.com' },
+    } as Session
+
+    // The database cannot answer for the second user: the role of the first
+    // one must not be handed over to it, not even by the run of the effect
+    // that the sign-out started.
+    mockRpc.mockResolvedValue({ data: null, error: { message: 'network down' } })
+    await act(async () => {
+      authStateCallback?.('SIGNED_IN', otherUser)
+    })
+
+    await waitFor(() => expect(mockRpc).toHaveBeenCalledTimes(3))
+    expect(state.current?.role).toBeNull()
+    expect(state.current?.user?.id).toBe('user-2')
+    expect(consoleError).toHaveBeenCalled()
+  })
+
+  it('exposes exactly the session, the user, the role, the loading flag and the role-resolved flag', async () => {
+    const { state } = await renderAuth({ strict: true })
+
+    await waitFor(() => expect(state.current?.isLoading).toBe(false))
+
+    expect(Object.keys(state.current as object).sort()).toEqual([
+      'isLoading',
+      'isRoleResolved',
+      'role',
+      'session',
+      'user',
+    ])
+  })
+
+  it('re-reads the role when the window regains focus in StrictMode', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: makeSession() } })
+    mockRpc.mockResolvedValue({ data: 'admin', error: null })
+
+    const { state } = await renderAuth({ strict: true })
+    await waitFor(() => expect(state.current?.role).toBe('admin'))
+    expect(mockRpc).toHaveBeenCalledTimes(1)
+
+    // The database decides: a demotion must not wait for the token to expire.
+    mockRpc.mockResolvedValue({ data: 'athlete', error: null })
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
+
+    await waitFor(() => expect(state.current?.role).toBe('athlete'))
+    expect(mockRpc).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops the answer of a lookup whose token is no longer the current one', async () => {
+    const resolvers: ((value: { data: string; error: null }) => void)[] = []
+    const session = makeSession()
+    mockGetSession.mockResolvedValue({ data: { session } })
+    mockRpc.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvers.push(resolve)
+        }),
+    )
+
+    const { state } = await renderAuth({ strict: true })
+    await waitFor(() => expect(resolvers).toHaveLength(1))
+
+    // A refreshed token of the same user arrives and answers first.
+    await act(async () => {
+      authStateCallback?.('TOKEN_REFRESHED', { ...session, access_token: 'refreshed-token' })
+    })
+    await waitFor(() => expect(resolvers).toHaveLength(2))
+    await act(async () => {
+      resolvers[1]({ data: 'athlete', error: null })
+    })
+    await waitFor(() => expect(state.current?.role).toBe('athlete'))
+
+    // The answer of the stale token arrives late and must be dropped: it
+    // belongs to a session that is no longer the current one.
+    await act(async () => {
+      resolvers[0]({ data: 'admin', error: null })
+    })
+    await settle()
+
+    expect(state.current?.role).toBe('athlete')
+  })
+
+  it('finishes with a null role when the lookup never answers', async () => {
+    vi.useFakeTimers()
+    mockGetSession.mockResolvedValue({ data: { session: makeSession() } })
+    mockRpc.mockReturnValue(new Promise(() => {})) // never settles
+
+    const { state } = await renderAuth({ strict: true })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100)
+    })
+
+    // The session is published while the role is still unknown.
+    expect(state.current?.session).not.toBeNull()
+    expect(state.current?.isLoading).toBe(false)
+    expect(state.current?.isRoleResolved).toBe(false)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6000) // the first attempt times out
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6000) // the retry times out too
+    })
+
+    // A lookup that never answers must not keep the app waiting for ever.
+    expect(state.current?.isRoleResolved).toBe(true)
+    expect(state.current?.role).toBeNull()
+  })
+
+  it('resolves the role from the database in StrictMode, not from the JWT claim', async () => {
+    const session = makeSession('admin')
+    mockGetSession.mockResolvedValue({ data: { session } })
+    mockRpc.mockResolvedValue({ data: 'athlete', error: null })
+
+    const { state } = await renderAuth({ strict: true })
+
+    await waitFor(() => expect(state.current?.isRoleResolved).toBe(true))
+
+    // The token claims admin, the database says athlete: the database wins.
+    expect(state.current?.role).toBe('athlete')
+  })
+
+  it('never gives a different user the role of the previous one while a lookup is in flight', async () => {
+    const resolvers: ((value: { data: string; error: null }) => void)[] = []
+    const session = makeSession()
+    mockGetSession.mockResolvedValue({ data: { session } })
+    mockRpc.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvers.push(resolve)
+        }),
+    )
+
+    const { state } = await renderAuth({ strict: true })
+    await waitFor(() => expect(resolvers).toHaveLength(1))
+
+    const otherUser = {
+      ...session,
+      access_token: 'other-token',
+      user: { ...session.user, id: 'user-2', email: 'other@example.com' },
+    } as Session
+
+    await act(async () => {
+      authStateCallback?.('SIGNED_IN', otherUser)
+    })
+    await waitFor(() => expect(resolvers).toHaveLength(2))
+    await act(async () => {
+      resolvers[1]({ data: 'athlete', error: null })
+    })
+    await waitFor(() => expect(state.current?.role).toBe('athlete'))
+
+    // The answer of the first user arrives late and must be dropped.
+    await act(async () => {
+      resolvers[0]({ data: 'admin', error: null })
+    })
+    await settle()
+
+    expect(state.current?.role).toBe('athlete')
+    expect(state.current?.user?.id).toBe('user-2')
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
 })
