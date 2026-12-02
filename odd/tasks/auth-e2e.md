@@ -121,7 +121,7 @@ tests and its docs, merged through pull requests.
 
 | ID | Spec | Task | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T0 | S2, S5 | Triage the dormant `chromium` project against the local stack: one verdict per spec (keep, fix, quarantine), and fix the collection bugs (`auth.setup.ts` has no `testMatch` in that project; `calendar.e2e.spec.ts` matches two projects) | inline | pending |
+| T0 | S2, S5 | Triage the dormant `chromium` project against the local stack: one verdict per spec (keep, fix, quarantine), and fix the collection bugs (`auth.setup.ts` has no `testMatch` in that project; `calendar.e2e.spec.ts` matches two projects) | inline | `b257fbb`, `4e13b0b`, `bb3d5e1`, `bdc1b43`, `a39336e` |
 | T1 | S1, S2 | Playwright wiring: `e2e/auth.setup.ts` emits one storage state per role, a new `admin` project carries the admin state, the `anon` project's `testMatch` covers the new unauthenticated specs, and every new spec gets an explicit `testMatch` so the `chromium` project — which matches everything — does not collect it a second time under the wrong storage state | inline | pending |
 | T2 | S1 | Page objects for the new flows, following `e2e/pages/login.page.ts` and the `e2e/fixtures/pages.fixture.ts` wiring | inline | pending |
 | T3 | S1 | `e2e/register.spec.ts`: public sign-up, log in, the role resolved from the database, the session survives a reload | inline | pending |
@@ -134,6 +134,35 @@ tests and its docs, merged through pull requests.
 
 T0 is the gate: T8 turns the `chromium` project on, so its specs have to have a
 verdict first, or every pull request goes red.
+
+## Triage — the nine dormant specs, observed
+
+First run of the suite in CI (PR #136, run 46856794143, `e2e` job, 2026-12-02):
+**20 passed, 26 failed, 1 skipped** across the `anon` and `chromium` projects.
+
+| Spec | Observed | Verdict | Cause, as observed |
+| --- | --- | --- | --- |
+| `e2e/auth.spec.ts` (`anon`) | 4/4 pass | keep | — the login flow works: valid credentials land on `/workouts`, a wrong password shows the error, and both protected routes redirect to `/login` |
+| `e2e/workout-type-picker.spec.ts` | 8/8 pass | keep | — |
+| `e2e/smoke.spec.ts` | 1 pass, 2 fail | fix | create and delete wait for `getByLabel('Title')`: `clickLogWorkout()` now lands on the type picker, not the form. The edit test still passes |
+| `e2e/workout-with-format.spec.ts` | 1 pass, 2 fail | fix | after "Add movement" no `movement-row-0` appears (the form no longer renders that row the way the spec expects) |
+| `e2e/load-workout.spec.ts` | 0 pass, 2 fail | fix | both wait for `getByLabel('Title')` — the form the spec drives is not reached |
+| `e2e/garmin-import.spec.ts` | 0 pass, 2 fail | fix | same path, plus the mocked rows still use `time_in_hr_zone` where the code reads `hr_zone_1..5_seconds`, and `garmin_activity_id` where `ImportResult` is camelCase |
+| `e2e/bjj-workout.spec.ts` | 0 pass, 5 fail | fix | the route `/workouts/bjj/new` no longer exists (it is `/bjj/new`); the heading is "Log your BJJ workout" and the save button is "Save workout" |
+| `e2e/bjj-dashboard.d1.spec.ts` | 2 pass, 3 fail, 1 skip | fix | the time presets are tabs labelled "7 days", not buttons named "7d"; the widget count is 4 for an athlete because Roll Flow is admin-only |
+| `e2e/bjj-dashboard.d2.spec.ts` | 0 pass, 5 fail | fix | the headings are "Recently practiced techniques" and "Flujo de rollos"; Roll Flow is admin-gated; the `span-6` assertion assumes an admin session |
+| `e2e/bjj-admin-techniques.spec.ts` | 0 pass, 5 fail | investigate | no "BJJ Techniques" heading renders, and the athlete who navigates to `/admin/bjj-techniques` **stays on that URL** instead of being redirected to `/` |
+
+### The one that is not a plain drift
+
+`e2e/bjj-admin-techniques.spec.ts` expects `AdminRoute` to send a non-admin to `/`. The
+observed URL after the redirect attempt is `/admin/bjj-techniques`, and the admin
+page renders no heading either. Two readings are possible and they are not the
+same thing: the admin route or its page may have moved or been removed, or the
+role gate may no longer redirect while the role resolves from the database
+(#122). The second reading would be an authorization gap, so this spec is
+**not** written off as drift: it is investigated first, and the verdict follows
+what the investigation finds.
 
 ## Log
 
@@ -148,3 +177,7 @@ verdict first, or every pull request goes red.
 - L9 (2026-12-01) - evidence: the local Supabase stack is not running on this machine (`docker ps --filter name=supabase` is empty), so T0 needs `supabase start` before the triage can run
 - L10 (2026-12-01) - decision: the tracking issue is #134, so every commit can carry its ticket number
 - L11 (2026-12-01) - evidence: the native review of this document (readability lens) approved it and raised three informational findings, all now closed in the text: the CI command did not select the `admin` project (R2-001), the reset spec did not carry the failure-path rule of S3 (R2-002), and the document described the CI job in the present tense while every task was pending (R2-003)
+- L12 (2026-12-02) - evidence: the first CI run of the suite (PR #136) collected 47 tests across 11 files and reported 20 passed, 26 failed, 1 skipped. The `anon` project's four login tests all pass
+- L13 (2026-12-02) - evidence: the `chromium` project collected 56 tests in 17 files before the allow-list and 43 in 10 after it, and the Garmin spec aborted collection for the whole project until its `__dirname` was resolved as an ES module
+- L14 (2026-12-02) - decision: the triage table above records what was observed, not what the code reading predicted. Two predictions were wrong - `load-workout` and `workout-with-format` were expected to pass and they do not - and one prediction was right for the wrong reason: the admin techniques spec stays on the admin URL, which is a possible authorization gap and not ordinary drift
+- L15 (2026-12-02) - evidence: the local Supabase stack could not start while another application held port 54321, and the local Playwright run needs port 5173, which the ddev router holds. The triage was therefore taken from the CI run, which is the environment the specs have to pass in
