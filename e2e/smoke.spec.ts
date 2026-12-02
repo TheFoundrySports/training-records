@@ -6,6 +6,10 @@ import { test, expect } from './fixtures/pages.fixture'
  *
  * Prerequisites:
  *   supabase db reset && bash scripts/seed-users.sh
+ *
+ * "/workouts/new" is the workout TYPE PICKER; the CrossFit form the specs
+ * drive lives at "/workouts/new/crossfit", so the create/delete flows pick
+ * the CrossFit card on the way (src/app/router.tsx:67-77).
  */
 
 test.describe('Smoke: workout CRUD', () => {
@@ -15,6 +19,7 @@ test.describe('Smoke: workout CRUD', () => {
   }) => {
     await workoutsPage.goto()
     await workoutsPage.clickLogWorkout()
+    await workoutsPage.selectCrossFitWorkoutType()
 
     const title = `E2E Test WOD ${Date.now()}`
     await workoutFormPage.fillTitle(title)
@@ -53,6 +58,7 @@ test.describe('Smoke: workout CRUD', () => {
     // Create a workout to delete
     await workoutsPage.goto()
     await workoutsPage.clickLogWorkout()
+    await workoutsPage.selectCrossFitWorkoutType()
 
     const title = `To Delete ${Date.now()}`
     await workoutFormPage.fillTitle(title)

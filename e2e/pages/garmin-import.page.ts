@@ -13,8 +13,10 @@ export class GarminImportPage {
 
   constructor(page: Page) {
     this.page = page
-    this.importButton = page.getByRole('button', { name: /import garmin data/i })
-    this.reImportButton = page.getByRole('button', { name: /re-import garmin data/i })
+    // The trigger renders "Import Garmin Data" until an activity exists, then
+    // "Re-import Garmin Data" — anchor both so they never match each other.
+    this.importButton = page.getByRole('button', { name: /^import garmin data$/i })
+    this.reImportButton = page.getByRole('button', { name: /^re-import garmin data$/i })
     this.fileInput = page.locator('#fit-file')
     this.importActionButton = page.getByRole('button', { name: /^import$/i })
     this.metricsPanel = page.getByText('Garmin Metrics')
@@ -41,6 +43,10 @@ export class GarminImportPage {
 
   async expectMetricsPanelVisible() {
     await expect(this.metricsPanel).toBeVisible({ timeout: 15_000 })
+  }
+
+  async expectMetricsPanelNotVisible() {
+    await expect(this.metricsPanel).not.toBeVisible({ timeout: 15_000 })
   }
 
   async expectEvaluationCardVisible() {

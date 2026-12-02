@@ -6,6 +6,7 @@ export class WorkoutFormPage {
   readonly dateInput: Locator
   readonly durationInput: Locator
   readonly notesInput: Locator
+  readonly wodTextInput: Locator
   readonly wodFormatSelect: Locator
   readonly saveButton: Locator
   readonly cancelButton: Locator
@@ -18,7 +19,9 @@ export class WorkoutFormPage {
     this.dateInput = page.getByLabel(/date/i)
     this.durationInput = page.getByLabel(/duration/i)
     this.notesInput = page.getByLabel('Notes')
-    this.wodFormatSelect = page.getByLabel('Workout type')
+    this.wodTextInput = page.getByLabel('WOD Text')
+    // WodFormatSelector renders a native <select aria-label="WOD Format">.
+    this.wodFormatSelect = page.getByLabel('WOD Format')
     this.saveButton = page.getByText('Save')
     this.cancelButton = page.getByRole('button', { name: /cancel/i })
     this.loadWorkoutButton = page.getByRole('button', { name: /load workout/i })
@@ -45,9 +48,8 @@ export class WorkoutFormPage {
     await this.durationInput.fill(String(minutes))
   }
 
-  async selectWodFormat(format: 'for_time' | 'amrap' | 'emom') {
-    // The WodFormatSelector renders buttons/tabs, not a native select
-    await this.page.getByRole('button', { name: new RegExp(format.replace('_', ' '), 'i') }).click()
+  async selectWodFormat(format: 'for_time' | 'amrap' | 'emom' | 'tabata' | 'ladder' | 'rft') {
+    await this.wodFormatSelect.selectOption(format)
   }
 
   async save() {
