@@ -5,28 +5,36 @@ import type { APIRequestContext } from '@playwright/test'
  * Password reset (T6) — the rules of S1 and S3:
  *
  *   S1: "A reset is requested, the mail cannot be sent and the failure is
- *        reported, the new password works and the old one is rejected."
+ *        reported, the reset page is reached from the URL the app shows, the
+ *        new password works and the old one is rejected."
  *   S3: "Assert the failure path and use the URL."
+ *
+ * One part of that rule cannot be taken literally, and the log of the feature
+ * document says so (L25): the app shows NO reset URL, and it must not — the
+ * URL may only reach the account owner's mailbox. The reset page is therefore
+ * reached with a recovery token obtained the legitimate way (the admin API
+ * call `request-password-reset` makes internally), and the rest of the rule
+ * is asserted exactly as the app behaves.
  *
  * What the flow really does:
  *
  *  - the visitor asks for a reset on the Forgot Password page
  *    (`src/features/auth/pages/ForgotPasswordPage.tsx`), which calls the
  *    `request-password-reset` Edge Function through the shared helper
- *    (`src/lib/edge-function.ts:38-53`). The helper identifies a signed-out
- *    call with the anon key (`src/lib/edge-function.ts:37-48`), because the
+ *    (`src/lib/edge-function.ts:43-53`). The helper identifies a signed-out
+ *    call with the anon key (`src/lib/edge-function.ts:41-48`), because the
  *    page is a public route and the visitor has no session;
  *  - `send-email` has no API key in this environment
- *    (`supabase/functions/send-email/index.ts:33-37`), so the mail CANNOT be
+ *    (`supabase/functions/send-email/index.ts:43-46`), so the mail CANNOT be
  *    sent: `request-password-reset` answers 500
  *    `{"error":{"code":"INTERNAL_ERROR","message":"Failed to send reset email"}}`
- *    (`supabase/functions/request-password-reset/index.ts:135-146`) and the
+ *    (`supabase/functions/request-password-reset/index.ts:134-142`) and the
  *    page shows that failure
- *    (`src/features/auth/pages/ForgotPasswordPage.tsx:84-91`). That failure is
+ *    (`src/features/auth/pages/ForgotPasswordPage.tsx:83-92`). That failure is
  *    the expected outcome here, and S3 asks for exactly this assertion;
  *  - the app does NOT surface a reset URL when the mail fails: the URL is only
  *    in the mail body
- *    (`supabase/functions/request-password-reset/index.ts:118-127`), and the
+ *    (`supabase/functions/request-password-reset/index.ts:111-118`), and the
  *    Forgot Password page shows either "Check your email for a reset link."
  *    (`ForgotPasswordPage.tsx:55-61`) or the error. Surfacing a reset URL to
  *    an anonymous visitor would be a security defect — the invitation URL is
@@ -35,9 +43,9 @@ import type { APIRequestContext } from '@playwright/test'
  *    This spec therefore obtains its recovery token the legitimate way: with
  *    the service-role key, `auth.admin.generateLink({ type: 'recovery' })`
  *    returns the link whose `hashed_token` is what `reset-password` resolves
- *    (`supabase/functions/reset-password/index.ts:113-127`) — the very call
+ *    (`supabase/functions/reset-password/index.ts:112-120`) — the very call
  *    `request-password-reset` makes internally
- *    (`supabase/functions/request-password-reset/index.ts:106-110`);
+ *    (`supabase/functions/request-password-reset/index.ts:100-103`);
  *  - the reset page sets the new password and reports the success
  *    (`src/features/auth/pages/ResetPasswordPage.tsx:94-102`), and the
  *    verification CONSUMES the token, so a link works exactly once.
@@ -68,10 +76,19 @@ const SERVICE_ROLE_KEY =
 const SEND_FAILED_MESSAGE = 'Failed to send reset email'
 
 /**
+ * How long an assertion waits for the app to reach a state. The shared local
+ * stack can be slow - three suites hammer the same edge runtime, whose Deno
+ * isolates are killed when they overrun their CPU limit - so the wait is
+ * longer than the default five seconds. Nothing is softened: the exact state
+ * still has to be reached, and the wait is bounded.
+ */
+const APP_TIMEOUT = 15_000
+
+/**
  * The two passwords of the throwaway user. Both satisfy the app's own
- * validator (`src/features/auth/lib/password-validation.ts:60-79`), and the
+ * validator (`src/features/auth/lib/password-validation.ts:61-83`), and the
  * stricter rule of the edge function
- * (`supabase/functions/reset-password/index.ts:33-38`), which also asks for a
+ * (`supabase/functions/reset-password/index.ts:34-38`), which also asks for a
  * lowercase letter.
  */
 const OLD_PASSWORD = 'OldPass123!'
@@ -115,9 +132,9 @@ async function createUser(request: APIRequestContext, email: string): Promise<st
 /**
  * The legitimate way to get a recovery token: the same admin API call
  * `request-password-reset` makes internally
- * (`supabase/functions/request-password-reset/index.ts:106-110`). The
+ * (`supabase/functions/request-password-reset/index.ts:100-103`). The
  * `hashed_token` of the answer is what the reset function resolves
- * (`supabase/functions/reset-password/index.ts:113-127`).
+ * (`supabase/functions/reset-password/index.ts:112-120`).
  */
 async function generateRecoveryToken(request: APIRequestContext, email: string): Promise<string> {
   const response = await request.post(`${SUPABASE_URL}/auth/v1/admin/generate_link`, {
@@ -164,13 +181,18 @@ test.describe('Auth: password reset', () => {
       (response) =>
         response.url().includes('/functions/v1/request-password-reset') &&
         response.request().method() === 'POST',
+      // The function has to answer for the failure to be observed. The shared
+      // local edge runtime can take seconds under load, so the wait is longer
+      // than the default - but it is bounded, so a function that never
+      // answers fails with a readable message instead of a test timeout.
+      { timeout: 20_000 },
     )
     await forgotPasswordPage.requestReset(throwawayUser.email)
     const response = await responsePromise
 
     // ── 1. The request reaches the function ───────────────────────────────
     // The call is the app's own: a POST to the function with the address
-    // (src/features/auth/hooks/useForgotPassword.ts:19-24, src/lib/edge-function.ts:38-53).
+    // (src/features/auth/hooks/useForgotPassword.ts:18-22, src/lib/edge-function.ts:43-53).
     expect(response.url()).toContain('/functions/v1/request-password-reset')
     expect(response.request().method()).toBe('POST')
     expect(JSON.parse(response.request().postData() ?? '{}')).toEqual({
@@ -179,12 +201,12 @@ test.describe('Auth: password reset', () => {
 
     // A signed-out visitor has no session, so the call identifies itself
     // with the anon key — the two headers supabase-js sends when nobody is
-    // signed in (src/lib/edge-function.ts:37-48).
+    // signed in (src/lib/edge-function.ts:41-48).
     expect(response.request().headers().apikey).toBe(ANON_KEY)
     expect(response.request().headers().authorization).toBe(`Bearer ${ANON_KEY}`)
 
     // The function answered: the mail cannot be sent in this environment, so
-    // the reset fails (supabase/functions/request-password-reset/index.ts:135-146).
+    // the reset fails (supabase/functions/request-password-reset/index.ts:134-142).
     expect(response.status()).toBe(500)
     expect(await response.json()).toEqual({
       error: { code: 'INTERNAL_ERROR', message: SEND_FAILED_MESSAGE },
@@ -192,7 +214,7 @@ test.describe('Auth: password reset', () => {
 
     // ── 2. The page reports the failure ───────────────────────────────────
     // The error is rendered in the alert region
-    // (src/features/auth/pages/ForgotPasswordPage.tsx:84-91).
+    // (src/features/auth/pages/ForgotPasswordPage.tsx:83-92).
     await forgotPasswordPage.expectError(SEND_FAILED_MESSAGE)
 
     // The success message is not shown: the request failed
@@ -201,7 +223,7 @@ test.describe('Auth: password reset', () => {
 
     // ── 3. No reset URL reaches the visitor ───────────────────────────────
     // The URL lives only in the mail body
-    // (supabase/functions/request-password-reset/index.ts:118-127), and the
+    // (supabase/functions/request-password-reset/index.ts:111-118), and the
     // mail is never sent. Showing it here would hand a reset link to an
     // anonymous visitor, so it stays hidden (odd/tasks/auth-e2e.md, log L25).
     await expect(page.locator('a[href*="/reset-password"]')).toHaveCount(0)
@@ -222,7 +244,7 @@ test.describe('Auth: password reset', () => {
 
     // And the app sends the visitor to the login page
     // (src/features/auth/pages/ResetPasswordPage.tsx:33-35).
-    await expect(page).toHaveURL(/\/login\?reset=true/)
+    await expect(page).toHaveURL(/\/login\?reset=true/, { timeout: APP_TIMEOUT })
   })
 
   test('the new password logs in and the old one is rejected', async ({
@@ -234,20 +256,22 @@ test.describe('Auth: password reset', () => {
   }) => {
     await resetPasswordPage.goto(recoveryToken)
     await resetPasswordPage.resetPasswordAndWait(NEW_PASSWORD)
-    await expect(page).toHaveURL(/\/login\?reset=true/)
+    await expect(page).toHaveURL(/\/login\?reset=true/, { timeout: APP_TIMEOUT })
 
     // ── The OLD password is rejected ──────────────────────────────────────
     // The app answers a failed sign-in with its own message and stays on the
-    // login page (src/features/auth/LoginPage.tsx:33-38).
+    // login page (src/features/auth/LoginPage.tsx:24-29).
     await loginPage.goto()
     await loginPage.login(throwawayUser.email, OLD_PASSWORD)
-    await loginPage.expectError('Invalid email or password')
-    await expect(page).not.toHaveURL('/workouts')
+    await expect(loginPage.errorAlert).toContainText('Invalid email or password', {
+      timeout: APP_TIMEOUT,
+    })
+    await expect(page).not.toHaveURL('/workouts', { timeout: APP_TIMEOUT })
 
     // ── The NEW password logs in ──────────────────────────────────────────
-    // The app navigates to the workouts list (src/features/auth/LoginPage.tsx:39-41).
+    // The app navigates to the workouts list (src/features/auth/LoginPage.tsx:32).
     await loginPage.login(throwawayUser.email, NEW_PASSWORD)
-    await expect(page).toHaveURL('/workouts')
+    await expect(page).toHaveURL('/workouts', { timeout: APP_TIMEOUT })
     await expect(page.getByRole('heading', { level: 1, name: 'Workouts' })).toBeVisible()
   })
 
@@ -258,14 +282,14 @@ test.describe('Auth: password reset', () => {
   }) => {
     // The first use consumes the token: the verification resolves it to its
     // user and the token cannot be resolved a second time
-    // (supabase/functions/reset-password/index.ts:113-127).
+    // (supabase/functions/reset-password/index.ts:112-120).
     await resetPasswordPage.goto(recoveryToken)
     await resetPasswordPage.resetPasswordAndWait(NEW_PASSWORD)
-    await expect(page).toHaveURL(/\/login\?reset=true/)
+    await expect(page).toHaveURL(/\/login\?reset=true/, { timeout: APP_TIMEOUT })
 
     // The replay is rejected: the function answers 400 INVALID_TOKEN
-    // (supabase/functions/reset-password/index.ts:124-128) and the page shows
-    // that error (src/features/auth/pages/ResetPasswordPage.tsx:146-153).
+    // (supabase/functions/reset-password/index.ts:118-121) and the page shows
+    // that error (src/features/auth/pages/ResetPasswordPage.tsx:147-156).
     await resetPasswordPage.goto(recoveryToken)
     await resetPasswordPage.resetPassword(REPLAY_PASSWORD)
     await resetPasswordPage.expectError('Reset link is invalid or has expired')
