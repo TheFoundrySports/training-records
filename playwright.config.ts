@@ -9,8 +9,11 @@ const baseURL = `http://localhost:${port}`
  * Playwright configuration.
  *
  * Projects:
- *   setup    — runs auth.setup.ts once to save .auth/athlete.json
+ *   setup    — runs auth.setup.ts once to save .auth/athlete.json and
+ *              .auth/admin.json
  *   chromium — the nine feature specs, authenticated (depends on setup)
+ *   admin    — the admin-only specs, authenticated as the seeded admin
+ *              (depends on setup)
  *   anon     — auth.spec.ts unauthenticated tests (no storageState)
  *
  * Prerequisites:
@@ -36,7 +39,11 @@ export default defineConfig({
     // ── Auth setup ─────────────────────────────────────────────────────────
     {
       name: 'setup',
-      testMatch: /auth\.setup\.ts/,
+      // One file, two storage states: auth.setup.ts logs in as the athlete
+      // and as the admin. The pattern also covers a standalone
+      // auth.admin.setup.ts — that name does not contain auth.setup.ts, so
+      // it needs the extra branch.
+      testMatch: /auth(\.admin)?\.setup\.ts/,
     },
 
     // ── Authenticated tests (default) ──────────────────────────────────────
@@ -56,6 +63,19 @@ export default defineConfig({
         /\/(smoke|bjj-admin-techniques|bjj-dashboard\.d[12]|bjj-workout|garmin-import|load-workout|workout-type-picker|workout-with-format)\.spec\.ts$/,
     },
 
+    // ── Admin tests (admin session) ───────────────────────────────────────
+    {
+      name: 'admin',
+      use: {
+        ...devices['Desktop Chrome'],
+        storageState: '.auth/admin.json',
+      },
+      dependencies: ['setup'],
+      // The admin-only specs. The `chromium` project does not collect them:
+      // it matches the nine feature specs by name.
+      testMatch: /bjj-dashboard\.admin\.spec\.ts$/,
+    },
+
     // ── Unauthenticated tests ──────────────────────────────────────────────
     {
       name: 'anon',
@@ -63,7 +83,9 @@ export default defineConfig({
         ...devices['Desktop Chrome'],
         storageState: { cookies: [], origins: [] },
       },
-      testMatch: /auth\.spec\.ts/,
+      // The unauthenticated specs: the login flow (auth.spec.ts) and the
+      // public sign-up (register.spec.ts). Both run without a storage state.
+      testMatch: /\/(auth|register)\.spec\.ts$/,
     },
 
     // ── Calendar E2E tests (authenticated) ───────────────────────────────────

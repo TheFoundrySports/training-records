@@ -6,6 +6,11 @@ import { WorkoutDetailPage } from '../pages/workout-detail.page'
 import { GarminImportPage } from '../pages/garmin-import.page'
 import { CalendarPage } from '../pages/calendar.page'
 import { BeltProgressionPage } from '../pages/belt-progression.page'
+import { RegisterPage } from '../pages/register.page'
+import { AcceptInvitePage } from '../pages/accept-invite.page'
+import { AdminUsersPage } from '../pages/admin-users.page'
+import { ForgotPasswordPage } from '../pages/forgot-password.page'
+import { ResetPasswordPage } from '../pages/reset-password.page'
 
 type Pages = {
   loginPage: LoginPage
@@ -15,6 +20,11 @@ type Pages = {
   garminImportPage: GarminImportPage
   calendarPage: CalendarPage
   beltProgressionPage: BeltProgressionPage
+  registerPage: RegisterPage
+  acceptInvitePage: AcceptInvitePage
+  adminUsersPage: AdminUsersPage
+  forgotPasswordPage: ForgotPasswordPage
+  resetPasswordPage: ResetPasswordPage
 }
 
 /**
@@ -42,6 +52,21 @@ export const test = base.extend<Pages>({
   },
   beltProgressionPage: async ({ page }, use) => {
     await use(new BeltProgressionPage(page))
+  },
+  registerPage: async ({ page }, use) => {
+    await use(new RegisterPage(page))
+  },
+  acceptInvitePage: async ({ page }, use) => {
+    await use(new AcceptInvitePage(page))
+  },
+  adminUsersPage: async ({ page }, use) => {
+    await use(new AdminUsersPage(page))
+  },
+  forgotPasswordPage: async ({ page }, use) => {
+    await use(new ForgotPasswordPage(page))
+  },
+  resetPasswordPage: async ({ page }, use) => {
+    await use(new ResetPasswordPage(page))
   },
 })
 
