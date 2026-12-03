@@ -9,8 +9,11 @@ const baseURL = `http://localhost:${port}`
  * Playwright configuration.
  *
  * Projects:
- *   setup    — runs auth.setup.ts once to save .auth/athlete.json
+ *   setup    — runs auth.setup.ts once to save .auth/athlete.json and
+ *              .auth/admin.json
  *   chromium — the nine feature specs, authenticated (depends on setup)
+ *   admin    — the admin-only specs, authenticated as the seeded admin
+ *              (depends on setup)
  *   anon     — auth.spec.ts unauthenticated tests (no storageState)
  *
  * Prerequisites:
@@ -36,7 +39,11 @@ export default defineConfig({
     // ── Auth setup ─────────────────────────────────────────────────────────
     {
       name: 'setup',
-      testMatch: /auth\.setup\.ts/,
+      // One file, two storage states: auth.setup.ts logs in as the athlete
+      // and as the admin. The pattern also covers a standalone
+      // auth.admin.setup.ts — that name does not contain auth.setup.ts, so
+      // it needs the extra branch.
+      testMatch: /auth(\.admin)?\.setup\.ts/,
     },
 
     // ── Authenticated tests (default) ──────────────────────────────────────
@@ -47,13 +54,27 @@ export default defineConfig({
         storageState: '.auth/athlete.json',
       },
       dependencies: ['setup'],
-      // The nine feature specs of this project, and nothing else. The a11y
+      // The feature specs of this project, and nothing else. The a11y
       // specs, the calendar spec, auth.setup.ts, auth.spec.ts and
       // belt-progression.spec.ts each belong to their own project below, so
       // collecting them here would run them a second time under the athlete
       // storage state.
       testMatch:
-        /\/(smoke|bjj-admin-techniques|bjj-dashboard\.d[12]|bjj-workout|garmin-import|load-workout|workout-type-picker|workout-with-format)\.spec\.ts$/,
+        /\/(smoke|bjj-admin-techniques|bjj-dashboard\.d[12]|bjj-workout|garmin-import|load-workout|workout-type-picker|workout-with-format|role)\.spec\.ts$/,
+    },
+
+    // ── Admin tests (admin session) ───────────────────────────────────────
+    {
+      name: 'admin',
+      use: {
+        ...devices['Desktop Chrome'],
+        storageState: '.auth/admin.json',
+      },
+      dependencies: ['setup'],
+      // The admin-only specs: the admin dashboard widget and the admin-side
+      // auth flows. The `chromium` project does not collect them: it matches
+      // the nine feature specs by name.
+      testMatch: /(bjj-dashboard\.admin|invite|admin-user)\.spec\.ts$/,
     },
 
     // ── Unauthenticated tests ──────────────────────────────────────────────
@@ -63,7 +84,10 @@ export default defineConfig({
         ...devices['Desktop Chrome'],
         storageState: { cookies: [], origins: [] },
       },
-      testMatch: /auth\.spec\.ts/,
+      // The unauthenticated specs: the login flow (auth.spec.ts), the public
+      // sign-up (register.spec.ts) and the password reset (reset.spec.ts).
+      // All run without a storage state.
+      testMatch: /\/(auth|register|reset)\.spec\.ts$/,
     },
 
     // ── Calendar E2E tests (authenticated) ───────────────────────────────────

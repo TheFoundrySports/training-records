@@ -27,7 +27,7 @@ The six browser specs, and the rule each one pins:
 | `e2e/register.spec.ts` | A public sign-up creates an account with the `athlete` role, the new user can log in, and the session survives a reload |
 | `e2e/invite.spec.ts` | An invitation created by an admin can still be accepted when the mail cannot be sent: the page reports the failure and still shows the invite URL, and the invited user sets a password and lands as `athlete` |
 | `e2e/admin-user.spec.ts` | An admin creates a user with a password, and that user can log in immediately |
-| `e2e/reset.spec.ts` | A reset is requested, the mail cannot be sent and the failure is reported, the reset page is reached from the URL the app shows, the new password works and the old one is rejected |
+| `e2e/reset.spec.ts` | A reset is requested, the mail cannot be sent and the failure is reported, a recovery token sets a new password, the new password works and the old one is rejected, and the token cannot be reused. The app never surfaces a reset URL, and the spec pins that |
 | `e2e/role.spec.ts` | The role is resolved from the database: an athlete is kept out of `/admin`, an admin reaches it |
 
 The rule behind the invite spec, quoted from the issue that asked for it (#124):
@@ -127,7 +127,7 @@ tests and its docs, merged through pull requests.
 | T3 | S1 | `e2e/register.spec.ts`: public sign-up, log in, the role resolved from the database, the session survives a reload | inline | pending |
 | T4 | S1 | `e2e/invite.spec.ts`: the admin creates an invitation, the send fails, the URL is still shown, the invited user sets a password and lands as `athlete` | inline | pending |
 | T5 | S1 | `e2e/admin-user.spec.ts`: an admin creates a user with a password and that user logs in | inline | pending |
-| T6 | S1, S3 | `e2e/reset.spec.ts`: request a reset, the send fails and the failure is reported, reach the reset page from the URL the app shows, set a new password, log in with it, the old password is rejected | inline | pending |
+| T6 | S1, S3 | `e2e/reset.spec.ts`: request a reset, the send fails and the failure is reported, no reset URL is rendered, a recovery token (obtained the way the app obtains it) sets a new password, the new password logs in, the old one is rejected, and the token is single-use | inline | `5620ce3` |
 | T7 | S1, S2 | `e2e/role.spec.ts`: the athlete is kept out of `/admin`, the admin reaches it; runs in the `admin` project | inline | pending |
 | T8 | S2 | CI job "E2E" running `--project=anon --project=admin --project=chromium`, on the same local stack, with the functions the specs call served | inline | pending |
 | T9 | S1-S6 | README section "E2E tests": prerequisites, the local command, the triage verdict table | inline | pending |
@@ -166,12 +166,13 @@ Every spec of the nine now runs, and every failure that is left is a deliberate 
 | `e2e/load-workout.spec.ts` | 2/2 pass | the app fix below |
 | `e2e/garmin-import.spec.ts` | 2/2 pass | the mocks now carry the shapes the app reads (`garminActivityId`, `hr_zone_N_seconds`), and the panel assertion is real: no panel before the import, panel after |
 | `e2e/bjj-workout.spec.ts` | 5/5 pass | the route is `/bjj/new`; the save button is "Save workout" and stays disabled until the prefilled rolls are confirmed |
-| `e2e/bjj-dashboard.d1.spec.ts` | 5 pass, 1 quarantined | the presets are tabs; the athlete grid is 4 widgets; the admin-only fifth widget needs an admin session, which does not exist yet |
-| `e2e/bjj-dashboard.d2.spec.ts` | 2 pass, 3 quarantined | the headings are "Recently practiced techniques", "Technique types", "Role balance" and "Roll outcomes"; the Roll Flow widget and its `span-6` cell are admin-only |
+| `e2e/bjj-dashboard.d1.spec.ts` | 5 pass | the presets are tabs; the athlete grid is 4 widgets; the admin-only fifth widget moved to the admin project |
+| `e2e/bjj-dashboard.d2.spec.ts` | 2 pass | the headings are "Recently practiced techniques", "Technique types", "Role balance" and "Roll outcomes"; the Roll Flow widget and its `span-6` cell moved to the admin project |
 | `e2e/bjj-admin-techniques.spec.ts` | 5/5 pass | the role defect below, plus the names are scoped to the row and to the dialog, and the athlete lands on `/workouts` |
 
-The four quarantined assertions are the ones that need an ADMIN session: the fifth dashboard widget, the Roll Flow heading, the
-Roll Flow widget and its `span-6` cell. They come back with the `admin` Playwright project and the admin storage state (T1).
+The four admin-only assertions - the fifth dashboard widget, the Roll Flow heading, the Roll Flow widget and its `span-6` cell - run
+in a new `e2e/bjj-dashboard.admin.spec.ts`, in the `admin` Playwright project, against an admin storage state written by
+`e2e/auth.setup.ts`. None of them is quarantined any more: **no test is skipped for "needs an admin session"**.
 
 ### The one that was not plain drift
 
@@ -220,6 +221,113 @@ number fires no input event, so the form stays invalid. The field's `onChange` s
 react-hook-form clears the value while `useWatch` falls back to the default. The old spec hid it (`fill('')` then `fill('90')`,
 and the second fill is a no-op because the input already shows 90); the spec now sets a different duration and says why.
 
+### The Roll Flow widget rendered a blank card - FIXED
+
+The dashboard page handed the widget shell its roll flow even when the flow had no edges, so the shell's `isEmpty` check could
+not read it as empty: the card showed its head and nothing else. The page now hands the shell `null` when the flow has no
+edges - the same "no data" the four sibling widgets already pass - and the shell renders its empty-state copy.
+
+### The other four dashboard widgets never reach their empty state - still open
+
+The same shape, in the other direction: "Recently practiced techniques", "Technique types", "Role balance" and "Roll outcomes"
+hand the shell an OBJECT, so `isEmpty` is false even when their arrays are empty. An admin with no data sees an empty
+`.role-stacked` bar, an empty `.outcome-grid` and a 0 donut, while the widgets themselves document that the shell shows the
+copy when their arrays are empty. The specs assert "the bar OR the copy", so they pass either way - which is why this stayed
+hidden.
+
+### The login page's public links never rendered - FIXED
+
+`usePublicConfig` invoked `public-config` with no method, and the functions client defaults to POST, while the function answers
+GET only: the call was a 405, the registration mode stayed unknown, and the login page never rendered its **"Create one"**
+(public sign-up) or **"Reset it"** (password reset) links. A visitor could not sign up, and could not ask for a reset, from the
+app. The same class of defect sat on `registration-settings`, whose GET is the read and whose POST is the admin-only update -
+that page could not load either. Both calls now name their method, and the unit tests assert the METHOD of each call - the
+assertion that was missing and let this through.
+
+### The signed-out password reset could never work - FIXED
+
+The shared helper threw `Not authenticated` when there was no session, and the Forgot Password page is a public route: a
+signed-out visitor asking for a reset could only ever see that error. The helper now takes an explicit `requiresAuth`
+option (default `true`, so a session-bound function still refuses) and identifies a public call with the anon key - the same
+two headers supabase-js sends when nobody is signed in. The functions' own authorization is untouched.
+
+### The reset function called an API that no longer exists - FIXED
+
+`reset-password` resolved the recovery token with `supabaseAdmin.auth.admin.getUserByLink`, which does not exist in the
+installed `@supabase/auth-js` 2.106.2: the function threw, and the browser got a plain-text 500 instead of the function's own
+JSON error shape, for every attempt. It now uses `auth.verifyOtp({ token_hash, type: 'recovery' })`, confirmed in the
+installed package's own types and source. The contract is unchanged (same request, same response, same error codes), and the
+resolution is stricter than before: the verification consumes the token, so a link works exactly once, and the password is set
+on the only user the token can name.
+
+### The reset URL never reaches the visitor - still open, and it must stay that way
+
+`request-password-reset` puts the reset URL only in the mail body; when the mail cannot be sent, the URL is lost and the
+Forgot Password page shows either "Check your email for a reset link." or the error. Surfacing a reset URL to an anonymous
+visitor would be a security defect, so this is NOT to be "fixed" the way the invitation URL is: the invitation URL is shown to
+the ADMIN, the reset URL may only go to the account owner's mailbox. The reset spec therefore obtains a recovery token the
+legitimate way - the same admin API call `request-password-reset` makes internally - instead of asking the app for a URL it
+deliberately does not show. The spec asserts that no reset link is rendered, so a future "helpful" change that surfaced one
+would fail it.
+
+### The shared function helper had no timeout - FIXED
+
+`src/lib/edge-function.ts` called `fetch` with no `AbortController` and no timeout. When the edge runtime killed an isolate
+under load (it does - the local runtime logged "CPU time soft limit reached" repeatedly while three writers ran suites at
+once), the request never answered: the visitor stared at "Sending..." or "Resetting..." for ever, with no error and no
+timeout.
+
+There is now ONE place that defines a bound, and every call site imports it: `EDGE_FUNCTION_TIMEOUT_MS` (5 seconds, for a
+call that only touches the database - the same bound the role lookup uses) and `EDGE_FUNCTION_PROVIDER_TIMEOUT_MS` (30
+seconds, for a call that waits on an AI provider, the mail relay, or carries a file - the repository's own server-side
+convention, so the client never gives up before the server does). All 14 `supabase.functions.invoke` call sites and the one
+helper call are bounded, and each family has a test that pins both the value it uses and that its hook does not declare its
+own copy.
+
+Two things this did NOT fix: a call that waits on a provider can now show a spinner for up to 30 seconds, and
+`create-invite` still inserts the invitation row BEFORE it sends the mail, so a relay slower than the bound leaves an
+invitation the admin never sees the URL of. The window narrowed from 5 seconds to 30; closing it properly needs a
+server-side change - return the URL before the send, or let the admin re-read the pending invitation.
+
+### Deno tests need --allow-all, and CI has no Deno job at all
+
+Every edge function module calls `Deno.serve` at import time, so `deno test --allow-env <file>` cannot work for any of them
+(`NotCapable: Requires net access`); the repository's convention is `deno test --allow-all`, and the untouched
+`accept-invite` test fails identically under `--allow-env`. No CI step runs Deno at all - that is issue #128, still open.
+
+### What the auth specs found (T3-T7)
+
+Four more things the browser found, none of which a unit test would have seen.
+
+**The invitation URL lives only in the page's state.** After a reload the admin cannot get it back: the "Pending Invitations"
+table on `/admin/registration-settings` shows the e-mail, the status, the expiry and a Revoke button, but no token and no URL
+(`RegistrationSettingsPage.tsx`), even though the hook selects `*`. The invitation row survives the failed send; the admin's copy
+of the URL does not.
+
+**The admin "Create User" flow drops its mail failure silently.** `admin-create-user` swallows the failure of its mail
+notification and the app never reports it, unlike the invitation flow, which does report it and shows the URL. Two paths, two
+different behaviours, one of them invisible.
+
+**The login page ignores `?activated=true` and `?registered=true`.** It never reads the query, so the invited user arrives at a
+plain sign-in form with nothing said about the account now being active. The URL is the only observable, and that is what the
+specs assert.
+
+**The invitation URL points at the edge runtime's `APP_URL`**, not at the origin the run serves, so it cannot be opened as-is
+from a run on another port. The invite spec opens the path and token the app showed, on the run's own origin.
+
+### Two constraints the specs have to respect
+
+**No admin spec may sign out.** The `admin` project hands every spec the SAME storage state, and that state holds ONE
+server-side session: signing out revokes it for the whole project, and the failure does not look like a sign-out problem - every
+other admin spec then gets `401 Invalid or expired token` from the edge functions. A browser that should have no session needs
+`storageState: { cookies: [], origins: [] }` explicitly, because `browser.newContext()` inherits the project's storage state.
+
+**The athlete's half of the role rule cannot catch a regression to token-based role resolution.** The seeded athlete's token
+carries no role claim at all, so under such a regression the athlete would still be an athlete and every assertion would still
+pass. The check that would catch it needs a session whose DATABASE role is `athlete` while its TOKEN still claims `admin` - a
+separate user, not the seeded admin, whose shared session the other admin specs depend on. That is a follow-up, not a gap in
+what the suite proves today: the suite proves the role is read from the database and that the admin surface is absent.
+
 ## Log
 
 - L1 (2026-12-01) - user request, verbatim: "we need to test all the features, let's plan e2e testing so we are sure login, registration workflow works"
@@ -243,3 +351,12 @@ and the second fill is a no-op because the input already shows 90); the spec now
 - L19 (2026-12-02) - decision: the crash is fixed in the app, not worked around in the specs. `WorkoutFormPage` now wraps its form in the app's own `<Form {...form}>` provider, the convention the four other form pages use, and the three quarantined specs are enabled again with their assertions untouched
 - L20 (2026-12-02) - evidence: all nine dormant specs now run. The four that stay quarantined need an ADMIN session - the fifth dashboard widget, the Roll Flow heading, the Roll Flow widget and its span-6 cell - and no admin storage state exists yet, which is T1
 - L21 (2026-12-02) - evidence: a third app defect showed up while the BJJ specs were realigned: clearing the BJJ duration field leaves the form invalid while the input still shows the old value. It is recorded, not fixed
+- L22 (2026-12-02) - decision: the admin-only assertions are no longer quarantined. An admin storage state and an `admin` Playwright project bring them, and the Roll Flow widget had to be fixed for one of them to mean anything: it rendered a blank card because the page handed the shell a flow with no edges
+- L23 (2026-12-02) - evidence: the same emptiness defect exists in the other four dashboard widgets - they hand the shell an object, so an admin with no data sees an empty bar, an empty grid and a 0 donut instead of the empty copy. Recorded, not fixed
+- L24 (2026-12-02) - evidence: the auth flows themselves were broken in ways no test watched. The login page never rendered its "Create one" or "Reset it" links, because the app called `public-config` with POST while the function answers GET; the signed-out reset path threw "Not authenticated"; and the reset function called an API that no longer exists, so the password could never be set. All three are fixed, each with the test that would have caught it
+- L25 (2026-12-02) - decision: the reset URL stays hidden. The invitation URL is shown to the ADMIN, who is entitled to it; a reset URL belongs only in the account owner's mailbox, so the reset spec obtains its token through the same admin API call the app makes internally rather than asking the app for a URL it must not show
+- L26 (2026-12-02) - evidence: the auth specs found four more app behaviours the browser sees and no unit test does - the invitation URL survives only in the page's state, the admin create-user flow drops its mail failure silently while the invitation flow reports it, the login page ignores ?activated=true and ?registered=true, and the invitation URL points at the runtime's APP_URL rather than the origin the run serves
+- L27 (2026-12-02) - evidence: two constraints on the suite itself. The admin project shares ONE server-side session, so no admin spec may sign out - and the failure of the others looks like broken functions, not a sign-out. And the athlete's half of the role rule cannot catch a regression to token-based role resolution, because the seeded athlete's token carries no role claim; the check that would catch it needs a user whose database role is athlete while its token still claims admin, which is a follow-up
+- L28 (2026-12-02) - evidence: the environment has two artifacts that make a local run look like a spec defect - the Supabase edge runtime kills Deno isolates under concurrent load, and the Vite dev server full-reloads every open page when any file under the repo root is written. CI runs with one worker and writes nothing during the run, so it is not exposed to either
+- L29 (2026-12-02) - decision: the edge-function bounds are ONE definition per kind of call - 5 seconds for a database call, 30 for a call that waits on a provider - because the first attempt at a single bound was wrong: it would have cut the mail relay off mid-flight, and since `create-invite` inserts the invitation row before it sends the mail, that would have produced an invitation that exists while the admin never gets the URL
+- L30 (2026-12-02) - evidence: the final verification, with the stale dev server killed and one worker, the way CI runs it: 63 passed, 0 failed, 0 skipped across the three projects. The unit suite: 148 files, 1374 passed, 3 pre-existing skips

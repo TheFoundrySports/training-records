@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { EDGE_FUNCTION_PROVIDER_TIMEOUT_MS } from '@/lib/edge-function'
 import { useWorkoutNotesAI } from './useWorkoutNotesAI'
 
 // Mock supabase
@@ -16,6 +19,18 @@ vi.mock('@/lib/supabase', () => ({
 import { supabase } from '@/lib/supabase'
 
 const mockInvoke = vi.mocked(supabase.functions.invoke)
+
+// ── The bound ──────────────────────────────────────────────────────────────────
+// The bound is defined ONCE, in the shared module (`src/lib/edge-function.ts`),
+// and every call site imports it. This call does NOT only touch the database:
+// the function asks an AI provider for the enhanced notes, which talks to a
+// provider over the network. So it gets the bound a provider call gets - the
+// repository's own server-side convention for an outbound provider call
+// (`supabase/functions/workout-notes-ai/index.ts`).
+const TIMEOUT_MS = 30000
+
+/** The hook's source, for the structural check that the bound is not redeclared. */
+const HOOK_SOURCE = readFileSync(resolve(__dirname, './useWorkoutNotesAI.ts'), 'utf8')
 
 // Test component that uses the hook
 function TestComponent({ onSuccess, onError }: { onSuccess?: () => void; onError?: () => void }) {
@@ -74,6 +89,29 @@ describe('useWorkoutNotesAI', () => {
     await waitFor(() => {
       expect(onSuccess).toHaveBeenCalled()
     })
+
+    // The function asks an AI provider for the enhanced notes, so the call
+    // waits on somebody else: it gets the bound a provider call gets, not the
+    // one a database call gets. A five-second bound would cut the call off.
+    expect(mockInvoke).toHaveBeenCalledWith('workout-notes-ai', {
+      body: { notes: 'test notes' },
+      timeout: TIMEOUT_MS,
+    })
+    // The bound this call uses is the one the shared module defines.
+    expect(TIMEOUT_MS).toBe(EDGE_FUNCTION_PROVIDER_TIMEOUT_MS)
+  })
+
+  it('takes the bound from the shared module instead of declaring its own', () => {
+    // Why a structural check: the bound is a value, so a hook that declared
+    // its own copy would behave the same. The rule that keeps ONE
+    // definition is a structural one, and it is the rule that matters the
+    // day the shared bound changes.
+    expect(HOOK_SOURCE).not.toMatch(
+      /const\s+(EDGE_FUNCTION_TIMEOUT_MS|EDGE_FUNCTION_PROVIDER_TIMEOUT_MS)\s*=/,
+    )
+    expect(HOOK_SOURCE).toMatch(
+      /import\s*\{[^}]*EDGE_FUNCTION_PROVIDER_TIMEOUT_MS[^}]*\}\s*from\s*'@\/lib\/edge-function'/,
+    )
   })
 
   it('enhanceAsync returns promise that resolves to enhanced_notes', async () => {

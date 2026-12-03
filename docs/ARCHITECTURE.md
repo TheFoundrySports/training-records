@@ -233,6 +233,9 @@ The `p_sections` array carries per-section `enhanced_notes` — each section can
 ```
 training-records/
 ├── .github/workflows/       # CI (GitHub Actions)
+│   ├── ci.yml               # build-and-test and e2e jobs
+│   ├── a11y.yml             # Accessibility scan (axe-core CLI)
+│   └── function-drift.yml   # Deployed Edge Functions vs. the repo
 ├── docs/                    # Project documentation
 │   ├── PRD.md
 │   ├── PRODUCT.md
@@ -240,8 +243,12 @@ training-records/
 │   ├── STANDARDS.md
 │   ├── rls-verification.md
 │   └── features/            # Per-feature specs (e.g. calendar.md)
-├── e2e/                     # Playwright smoke tests
-│   └── smoke.spec.ts
+├── e2e/                     # Playwright specs
+│   ├── auth.setup.ts        # Writes the athlete and admin storage states
+│   ├── pages/               # Page objects (login, register, workouts, …)
+│   ├── fixtures/            # Page-object fixtures
+│   ├── a11y/                # Accessibility specs
+│   └── *.spec.ts            # 17 feature specs (auth, register, reset, invite, admin-user, …)
 ├── src/
 │   ├── app/                 # App shell, router, global providers
 │   │   ├── AppShell.tsx
@@ -481,7 +488,8 @@ Adding a new format requires only: creating a new file in `registry/formats/`, i
 | Auth                  | Supabase Auth (JWT)                              |
 | BaaS                  | Supabase (PostgreSQL, PostgREST, Edge Functions) |
 | Unit tests            | Vitest v4 + React Testing Library                |
-| E2E tests             | Playwright                                       |
+| E2E tests             | Playwright (`anon`/`chromium`/`admin` projects)  |
+| E2E CI job            | `e2e` in `ci.yml` — runs on every pull request   |
 | CI                    | GitHub Actions                                   |
 
 ## Design Decisions

@@ -1,4 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
+import { EDGE_FUNCTION_TIMEOUT_MS } from '@/lib/edge-function'
 import { supabase } from '@/lib/supabase'
 import type { CreateUserInput } from '../create-user.types'
 import { validateCreateUserPassword } from '../lib/password-rules'
@@ -43,9 +44,13 @@ export function useCreateUser() {
         throw new Error(validation.message ?? 'Password does not meet the requirements')
       }
 
-      const { data, error } = await supabase.functions.invoke<CreateUserResponse>('admin-create-user', {
-        body: { email: input.email, password: input.password },
-      })
+      const { data, error } = await supabase.functions.invoke<CreateUserResponse>(
+        'admin-create-user',
+        {
+          body: { email: input.email, password: input.password },
+          timeout: EDGE_FUNCTION_TIMEOUT_MS,
+        },
+      )
 
       if (error) {
         throw new Error((await readFunctionErrorMessage(error)) ?? 'Failed to create user')

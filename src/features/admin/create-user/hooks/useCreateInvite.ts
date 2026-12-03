@@ -1,4 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
+import { EDGE_FUNCTION_PROVIDER_TIMEOUT_MS } from '@/lib/edge-function'
 import { supabase } from '@/lib/supabase'
 import type { CreateInviteInput } from '../create-user.types'
 
@@ -14,9 +15,16 @@ interface CreateInviteResponse {
 export function useCreateInvite() {
   const mutation = useMutation({
     mutationFn: async (input: CreateInviteInput) => {
-      const { data, error } = await supabase.functions.invoke<CreateInviteResponse>('create-invite', {
-        body: input,
-      })
+      const { data, error } = await supabase.functions.invoke<CreateInviteResponse>(
+        'create-invite',
+        {
+          body: input,
+          // The function sends the invitation through the mail relay, which
+          // talks to a provider over the network: the bound a provider call
+          // gets, not the one a database call gets.
+          timeout: EDGE_FUNCTION_PROVIDER_TIMEOUT_MS,
+        },
+      )
 
       if (error) {
         throw new Error(error.message ?? 'Failed to create invitation')

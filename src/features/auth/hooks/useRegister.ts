@@ -1,4 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
+import { EDGE_FUNCTION_TIMEOUT_MS } from '@/lib/edge-function'
 import { supabase } from '@/lib/supabase'
 import type { RegisterInput, RegisterResponse } from '../auth.types'
 import { validateStrongPassword } from '../lib/password-validation'
@@ -14,6 +15,7 @@ export function useRegister() {
 
       const { data, error } = await supabase.functions.invoke<RegisterResponse>('register-user', {
         body: input,
+        timeout: EDGE_FUNCTION_TIMEOUT_MS,
       })
 
       if (error) {

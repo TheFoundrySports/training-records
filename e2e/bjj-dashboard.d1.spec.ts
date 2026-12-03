@@ -22,8 +22,8 @@ import type { Page } from '@playwright/test'
  *    every assertion here waits for the real grid first.
  *  - The 5th widget (Roll Flow) is admin-only
  *    (src/features/bjj/dashboard/pages/BJJDashboardPage.tsx:136). This
- *    project runs as an athlete and no admin storage state exists yet, so
- *    the admin-only assertions are quarantined with `test.skip`.
+ *    project runs as an athlete, so the admin-only assertions live in
+ *    `bjj-dashboard.admin.spec.ts`, which runs in the `admin` project.
  */
 
 /**
@@ -75,16 +75,6 @@ test.describe('BJJ Dashboard shell (PR 5)', () => {
 
     // Footer carries the live-data stamp
     await expect(page.getByText(/last updated/i)).toBeVisible()
-
-    // ── Quarantined: the admin-only 5th widget ────────────────────────────
-    // An admin sees a 5th widget card (Roll Flow). No admin storage state
-    // exists yet, so this assertion is skipped. It comes back with the
-    // `admin` Playwright project.
-    test.skip(
-      true,
-      'Admin-only widget grid: needs an admin session. No admin storage state exists yet (the `admin` Playwright project lands with the auth specs).',
-    )
-    await expect(widgets).toHaveCount(5)
   })
 
   test('AppShell nav exposes the BJJ Dashboard entry', async ({ page }) => {

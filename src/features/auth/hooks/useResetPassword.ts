@@ -32,6 +32,9 @@ export function useResetPassword(options?: UseResetPasswordOptions) {
       const data = await invokeFunction<ResetPasswordResponse>({
         name: 'reset-password',
         body: { token: input.token, new_password: input.new_password },
+        // The reset page is a public route: the visitor setting the new
+        // password is signed out, and the function needs no session.
+        requiresAuth: false,
       })
 
       if (data.error) {

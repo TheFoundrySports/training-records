@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { EDGE_FUNCTION_TIMEOUT_MS } from '@/lib/edge-function'
 import { supabase } from '@/lib/supabase'
 import type { UserRole } from '@/features/auth/auth.types'
 
@@ -9,6 +10,7 @@ export function useUpdateUserRole() {
     mutationFn: async ({ userId, role }: { userId: string; role: UserRole }) => {
       const { data, error } = await supabase.functions.invoke('update-user-role', {
         body: { user_id: userId, role },
+        timeout: EDGE_FUNCTION_TIMEOUT_MS,
       })
 
       if (error) {

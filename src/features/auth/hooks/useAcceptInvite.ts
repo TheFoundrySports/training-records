@@ -1,4 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
+import { EDGE_FUNCTION_TIMEOUT_MS } from '@/lib/edge-function'
 import { supabase } from '@/lib/supabase'
 import type { AcceptInviteInput, AcceptInviteResponse } from '../auth.types'
 import { validateStrongPassword } from '../lib/password-validation'
@@ -16,6 +17,7 @@ export function useAcceptInvite() {
         'accept-invite',
         {
           body: input,
+          timeout: EDGE_FUNCTION_TIMEOUT_MS,
         },
       )
 

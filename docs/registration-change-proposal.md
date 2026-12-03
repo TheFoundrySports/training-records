@@ -130,7 +130,7 @@ These items match the PRD and can be treated as **done**:
 | 14 | **`admin-create-user` Deno tests** | New `index.test.ts` | Mirror `create_invite` test pattern |
 | 15 | **Fix `create_invite` Deno tests** | `index.test.ts` | Tests import `{ default: handler }` but handler uses `Deno.serve` — tests may not exercise real handler (pre-existing issue) |
 | 16 | **`AcceptInvitePage` tests** | New/updated | Mock `onAuthStateChange` + session; remove `?token=` assumptions |
-| 17 | **E2E flows** | Playwright | OpenSpec tasks list invite + admin create E2E — not implemented |
+| 17 | **E2E flows** | Playwright | OpenSpec tasks list invite + admin create E2E — **landed**: `e2e/invite.spec.ts` and `e2e/admin-user.spec.ts` |
 | 18 | **`useRegister` error handling** | `useRegister.test.tsx` | Update for nested error object |
 
 ### 4.5 Priority 5 — SDD / docs sync
@@ -182,7 +182,7 @@ Split remaining work into reviewable PRs:
 | **C — Admin settings actions** | Resend/revoke invite | Medium |
 | **D — Database cleanup** | Optional migration: `auth_user_id` on invitations, drop unused token from email flow docs | Low |
 | **E — SDD sync** | OpenSpec proposal/design/specs/tasks | Low (docs only) |
-| **F — E2E** | Playwright admin create + invite flows | Medium |
+| **F — E2E** | Playwright admin create + invite flows — **landed** (`e2e/invite.spec.ts`, `e2e/admin-user.spec.ts`) | — |
 
 Slices **A** and **B** unblock production use cases 1 and 2. **C–F** complete the original OpenSpec scope.
 

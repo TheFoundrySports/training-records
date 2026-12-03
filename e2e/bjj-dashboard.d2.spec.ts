@@ -30,9 +30,9 @@ import type { Page } from '@playwright/test'
  *    every assertion here waits for the real grid first.
  *  - The Roll Flow widget is admin-only
  *    (src/features/bjj/dashboard/pages/BJJDashboardPage.tsx:136): an athlete
- *    sees 4 widgets and no `span-6` cell. This project runs as an athlete
- *    and no admin storage state exists yet, so the admin-only assertions are
- *    quarantined with `test.skip`.
+ *    sees 4 widgets and no `span-6` cell. This project runs as an athlete,
+ *    so the admin-only assertions live in `bjj-dashboard.admin.spec.ts`,
+ *    which runs in the `admin` project.
  */
 
 /**
@@ -63,17 +63,6 @@ test.describe('BJJ Dashboard — PR 6b (RoleBalance + Outcomes + RollFlow)', () 
     // PR 6b additions:
     await expect(page.getByRole('heading', { name: 'Role balance', level: 2 })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Roll outcomes', level: 2 })).toBeVisible()
-
-    // ── Quarantined: the admin-only Roll Flow heading ─────────────────────
-    // The 5th widget only renders for an admin
-    // (src/features/bjj/dashboard/pages/BJJDashboardPage.tsx:136-141). No
-    // admin storage state exists yet, so this assertion is skipped. It comes
-    // back with the `admin` Playwright project.
-    test.skip(
-      true,
-      'Admin-only widget: needs an admin session. No admin storage state exists yet (the `admin` Playwright project lands with the auth specs).',
-    )
-    await expect(page.getByRole('heading', { name: 'Flujo de rollos', level: 2 })).toBeVisible()
   })
 
   test('renders the RoleBalance widget with either the stacked bar or empty copy', async ({
@@ -108,35 +97,7 @@ test.describe('BJJ Dashboard — PR 6b (RoleBalance + Outcomes + RollFlow)', () 
     expect(hasGrid || hasEmptyCopy).toBe(true)
   })
 
-  test('renders the RollFlow widget with either the flow rows or empty copy', async ({ page }) => {
-    // ── Quarantined: the admin-only Roll Flow widget ──────────────────────
-    // The whole widget is admin-only
-    // (src/features/bjj/dashboard/pages/BJJDashboardPage.tsx:136-141), so an
-    // athlete never sees it. No admin storage state exists yet, so this test
-    // is skipped as a whole. It comes back with the `admin` Playwright
-    // project.
-    test.skip(
-      true,
-      'Admin-only widget: needs an admin session. No admin storage state exists yet (the `admin` Playwright project lands with the auth specs).',
-    )
-
-    await page.goto('/bjj/dashboard')
-    await waitForDashboardGrid(page)
-
-    const widget = page.locator('.widget', {
-      has: page.getByRole('heading', { name: 'Flujo de rollos', level: 2 }),
-    })
-    const flowList = widget.locator('.flow')
-    const emptyCopy = widget.getByText(/log a bjj workout/i)
-
-    const hasFlow = await flowList.isVisible().catch(() => false)
-    const hasEmptyCopy = await emptyCopy.isVisible().catch(() => false)
-    expect(hasFlow || hasEmptyCopy).toBe(true)
-  })
-
-  test('RoleBalance widget has span-2; Outcomes has span-4; RollFlow has span-6 (REQ-BD4)', async ({
-    page,
-  }) => {
+  test('RoleBalance widget has span-2; Outcomes has span-4 (REQ-BD4)', async ({ page }) => {
     await page.goto('/bjj/dashboard')
     await waitForDashboardGrid(page)
 
@@ -149,19 +110,5 @@ test.describe('BJJ Dashboard — PR 6b (RoleBalance + Outcomes + RollFlow)', () 
 
     await expect(span2).toBeVisible()
     await expect(span4).toBeVisible()
-
-    // ── Quarantined: the admin-only span-6 cell ──────────────────────────
-    // The `span-6` cell belongs to the Roll Flow widget, which only renders
-    // for an admin (src/features/bjj/dashboard/pages/BJJDashboardPage.tsx:136-141).
-    // No admin storage state exists yet, so this assertion is skipped. It
-    // comes back with the `admin` Playwright project.
-    test.skip(
-      true,
-      'Admin-only widget: needs an admin session. No admin storage state exists yet (the `admin` Playwright project lands with the auth specs).',
-    )
-    const span6 = page.locator('.widget.span-6', {
-      has: page.getByRole('heading', { name: 'Flujo de rollos', level: 2 }),
-    })
-    await expect(span6).toBeVisible()
   })
 })
