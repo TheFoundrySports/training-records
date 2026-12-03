@@ -17,6 +17,9 @@ export function useForgotPassword(options?: UseForgotPasswordOptions) {
       const data = await invokeFunction<ForgotPasswordResponse>({
         name: 'request-password-reset',
         body: { email },
+        // The Forgot Password page is a public route: the visitor asking for
+        // a reset is signed out, and the function needs no session.
+        requiresAuth: false,
       })
 
       if (data.error) {

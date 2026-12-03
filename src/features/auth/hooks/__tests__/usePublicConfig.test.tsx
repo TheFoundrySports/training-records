@@ -50,7 +50,26 @@ describe('usePublicConfig', () => {
 
     await waitFor(() => expect(result.current.registrationMode).toBe('open'))
 
-    expect(mockInvoke).toHaveBeenCalledWith('public-config')
+    expect(mockInvoke).toHaveBeenCalledWith('public-config', { method: 'GET' })
+  })
+
+  it('calls the function with GET, the only method it answers', async () => {
+    const queryClient = makeQueryClient()
+    mockInvoke.mockResolvedValueOnce({ data: { registration_mode: 'open' } })
+
+    const { result } = renderHook(() => usePublicConfig(), {
+      wrapper: makeWrapper(queryClient),
+    })
+
+    await waitFor(() => expect(result.current.registrationMode).toBe('open'))
+
+    // `public-config` answers GET only
+    // (supabase/functions/public-config/index.ts:27-29). The functions client
+    // sends a POST when no method is given, and the function answers 405 -
+    // which left `registrationMode` null and the login page without its
+    // "Create one" and "Reset it" links (src/features/auth/LoginPage.tsx).
+    const [, options] = mockInvoke.mock.calls[0]
+    expect(options).toMatchObject({ method: 'GET' })
   })
 
   it('returns invite_only when registration is restricted', async () => {
