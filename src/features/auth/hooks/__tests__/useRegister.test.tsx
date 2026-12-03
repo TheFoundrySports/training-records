@@ -16,6 +16,13 @@ vi.mock('@/lib/supabase', () => ({
   },
 }))
 
+// ── The bound ──────────────────────────────────────────────────────────────────
+// The same bound the shared helper gives an edge function call
+// (`src/lib/edge-function.ts`), and the same bound the role lookup uses
+// (`ROLE_LOOKUP_TIMEOUT_MS`, `src/features/auth/AuthContext.tsx`): one
+// convention for how long the app waits for a function.
+const TIMEOUT_MS = 5000
+
 // ── Helpers ────────────────────────────────────────────────────────────────
 
 function makeQueryClient() {
@@ -54,7 +61,27 @@ describe('useRegister', () => {
 
     expect(mockInvoke).toHaveBeenCalledWith('register-user', {
       body: { email: 'test@example.com', password: 'Password1!' },
+      timeout: TIMEOUT_MS,
     })
+  })
+
+  it('bounds the call at the same 5 seconds the shared helper uses', async () => {
+    const queryClient = makeQueryClient()
+    mockInvoke.mockResolvedValueOnce({ data: { success: true, user_id: 'user-123' } })
+
+    const { result } = renderHook(() => useRegister(), {
+      wrapper: makeWrapper(queryClient),
+    })
+
+    await result.current.register({ email: 'test@example.com', password: 'Password1!' })
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+
+    // A function that never answers must end in the app's normal error path
+    // instead of a spinner that never stops. The bound is the one the shared
+    // helper uses, so the app has ONE convention for it.
+    const [, options] = mockInvoke.mock.calls[0]
+    expect(options).toMatchObject({ timeout: TIMEOUT_MS })
   })
 
   it('includes token in body when provided', async () => {
@@ -75,6 +102,7 @@ describe('useRegister', () => {
 
     expect(mockInvoke).toHaveBeenCalledWith('register-user', {
       body: { email: 'invited@example.com', password: 'Password1!', token: 'abc-123-def' },
+      timeout: TIMEOUT_MS,
     })
   })
 

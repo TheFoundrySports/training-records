@@ -16,6 +16,13 @@ vi.mock('@/lib/supabase', () => ({
   },
 }))
 
+// ── The bound ──────────────────────────────────────────────────────────────────
+// The same bound the shared helper gives an edge function call
+// (`src/lib/edge-function.ts`), and the same bound the role lookup uses
+// (`ROLE_LOOKUP_TIMEOUT_MS`, `src/features/auth/AuthContext.tsx`): one
+// convention for how long the app waits for a function.
+const TIMEOUT_MS = 5000
+
 // ── Helpers ────────────────────────────────────────────────────────────────
 
 function makeQueryClient() {
@@ -60,7 +67,30 @@ describe('useCreateUser', () => {
 
     expect(mockInvoke).toHaveBeenCalledWith('admin-create-user', {
       body: { email: 'newuser@example.com', password: VALID_PASSWORD },
+      timeout: TIMEOUT_MS,
     })
+  })
+
+  it('bounds the call at the same 5 seconds the shared helper uses', async () => {
+    const queryClient = makeQueryClient()
+    mockInvoke.mockResolvedValueOnce({ data: { success: true, user_id: 'user-new' } })
+
+    const { result } = renderHook(() => useCreateUser(), {
+      wrapper: makeWrapper(queryClient),
+    })
+
+    await result.current.createUser({
+      email: 'newuser@example.com',
+      password: VALID_PASSWORD,
+    })
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+
+    // A function that never answers must end in the app's normal error path
+    // instead of a spinner that never stops. The bound is the one the shared
+    // helper uses, so the app has ONE convention for it.
+    const [, options] = mockInvoke.mock.calls[0]
+    expect(options).toMatchObject({ timeout: TIMEOUT_MS })
   })
 
   it('returns the created user_id on success', async () => {
@@ -139,7 +169,10 @@ describe('useCreateUser', () => {
         message: 'Edge Function returned a non-2xx status code',
         context: {
           json: async () => ({
-            error: { code: 'EMAIL_ALREADY_EXISTS', message: 'A user with this email already exists' },
+            error: {
+              code: 'EMAIL_ALREADY_EXISTS',
+              message: 'A user with this email already exists',
+            },
           }),
         },
       },

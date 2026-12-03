@@ -16,6 +16,13 @@ vi.mock('@/lib/supabase', () => ({
   },
 }))
 
+// ── The bound ──────────────────────────────────────────────────────────────────
+// The same bound the shared helper gives an edge function call
+// (`src/lib/edge-function.ts`), and the same bound the role lookup uses
+// (`ROLE_LOOKUP_TIMEOUT_MS`, `src/features/auth/AuthContext.tsx`): one
+// convention for how long the app waits for a function.
+const TIMEOUT_MS = 5000
+
 // ── Helpers ────────────────────────────────────────────────────────────────
 
 function makeQueryClient() {
@@ -43,7 +50,11 @@ describe('useCreateInvite', () => {
   it('calls create-invite edge function with email', async () => {
     const queryClient = makeQueryClient()
     mockInvoke.mockResolvedValueOnce({
-      data: { success: true, invite_url: 'https://app.example.com/accept-invite?token=abc', expires_at: '2026-05-30T00:00:00Z' },
+      data: {
+        success: true,
+        invite_url: 'https://app.example.com/accept-invite?token=abc',
+        expires_at: '2026-05-30T00:00:00Z',
+      },
     })
 
     const { result } = renderHook(() => useCreateInvite(), {
@@ -56,7 +67,29 @@ describe('useCreateInvite', () => {
 
     expect(mockInvoke).toHaveBeenCalledWith('create-invite', {
       body: { email: 'invite@example.com' },
+      timeout: TIMEOUT_MS,
     })
+  })
+
+  it('bounds the call at the same 5 seconds the shared helper uses', async () => {
+    const queryClient = makeQueryClient()
+    mockInvoke.mockResolvedValueOnce({
+      data: { success: true, invite_url: 'https://app.example.com/accept-invite?token=abc' },
+    })
+
+    const { result } = renderHook(() => useCreateInvite(), {
+      wrapper: makeWrapper(queryClient),
+    })
+
+    await result.current.createInvite({ email: 'invite@example.com' })
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+
+    // A function that never answers must end in the app's normal error path
+    // instead of a spinner that never stops. The bound is the one the shared
+    // helper uses, so the app has ONE convention for it.
+    const [, options] = mockInvoke.mock.calls[0]
+    expect(options).toMatchObject({ timeout: TIMEOUT_MS })
   })
 
   it('reports that the email was not sent when the function says so', async () => {
@@ -108,7 +141,9 @@ describe('useCreateInvite', () => {
 
   it('throws error when invite already pending for email', async () => {
     const queryClient = makeQueryClient()
-    mockInvoke.mockResolvedValueOnce({ data: { error: 'Invitation already pending for this email' } })
+    mockInvoke.mockResolvedValueOnce({
+      data: { error: 'Invitation already pending for this email' },
+    })
 
     const { result } = renderHook(() => useCreateInvite(), {
       wrapper: makeWrapper(queryClient),

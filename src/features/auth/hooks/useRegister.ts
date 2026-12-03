@@ -3,6 +3,18 @@ import { supabase } from '@/lib/supabase'
 import type { RegisterInput, RegisterResponse } from '../auth.types'
 import { validateStrongPassword } from '../lib/password-validation'
 
+/**
+ * The bound a function call gets.
+ *
+ * The same bound the shared helper gives every edge function call
+ * (`src/lib/edge-function.ts`), and the same bound the app gives its own
+ * network calls: the role lookup in `src/features/auth/AuthContext.tsx`
+ * bounds itself at 5 seconds (`ROLE_LOOKUP_TIMEOUT_MS`). One convention for
+ * how long the app waits, so a function that never answers ends in the app's
+ * normal error path instead of a spinner that never stops.
+ */
+const EDGE_FUNCTION_TIMEOUT_MS = 5000
+
 export function useRegister() {
   const mutation = useMutation({
     mutationFn: async (input: RegisterInput) => {
@@ -14,6 +26,7 @@ export function useRegister() {
 
       const { data, error } = await supabase.functions.invoke<RegisterResponse>('register-user', {
         body: input,
+        timeout: EDGE_FUNCTION_TIMEOUT_MS,
       })
 
       if (error) {
