@@ -40,7 +40,10 @@ export class ResetPasswordPage {
   }
 
   async goto(token: string) {
-    await this.page.goto(`/reset-password?token=${token}`)
+    // The token is the `hashed_token` of the generated recovery link. It is
+    // encoded because the page reads it from the query string
+    // (src/features/auth/pages/ResetPasswordPage.tsx:31).
+    await this.page.goto(`/reset-password?token=${encodeURIComponent(token)}`)
     await expect(this.heading).toBeVisible()
   }
 

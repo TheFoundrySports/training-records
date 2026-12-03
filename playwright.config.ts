@@ -71,9 +71,10 @@ export default defineConfig({
         storageState: '.auth/admin.json',
       },
       dependencies: ['setup'],
-      // The admin-only specs. The `chromium` project does not collect them:
-      // it matches the nine feature specs by name.
-      testMatch: /bjj-dashboard\.admin\.spec\.ts$/,
+      // The admin-only specs: the admin dashboard widget and the admin-side
+      // auth flows. The `chromium` project does not collect them: it matches
+      // the nine feature specs by name.
+      testMatch: /(bjj-dashboard\.admin|invite|admin-user)\.spec\.ts$/,
     },
 
     // ── Unauthenticated tests ──────────────────────────────────────────────
@@ -83,9 +84,10 @@ export default defineConfig({
         ...devices['Desktop Chrome'],
         storageState: { cookies: [], origins: [] },
       },
-      // The unauthenticated specs: the login flow (auth.spec.ts) and the
-      // public sign-up (register.spec.ts). Both run without a storage state.
-      testMatch: /\/(auth|register)\.spec\.ts$/,
+      // The unauthenticated specs: the login flow (auth.spec.ts), the public
+      // sign-up (register.spec.ts) and the password reset (reset.spec.ts).
+      // All run without a storage state.
+      testMatch: /\/(auth|register|reset)\.spec\.ts$/,
     },
 
     // ── Calendar E2E tests (authenticated) ───────────────────────────────────
