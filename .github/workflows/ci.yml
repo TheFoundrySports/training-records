@@ -163,7 +163,7 @@ jobs:
       # file makes the runtime refuse to start at all.
       - name: Serve the edge functions the specs call
         run: |
-          for fn in exercises register-user create-invite accept-invite admin-create-user request-password-reset reset-password send-email; do
+          for fn in exercises public-config register-user create-invite accept-invite admin-create-user request-password-reset reset-password send-email; do
             log="/tmp/serve-$fn.log"
             if [ -f supabase/.env.local ]; then
               nohup supabase functions serve "$fn" --env-file supabase/.env.local > "$log" 2>&1 &
@@ -172,11 +172,11 @@ jobs:
             fi
             # The probe accepts the answer the FUNCTION ITSELF gives to a GET:
             # exercises answers 401 to a request without an Authorization
-            # header ("Missing auth token"), and the other functions are
-            # POST-only, so they answer 405 ("Method GET not allowed"). A
-            # function that is not being served is a 404 from the gateway, so
-            # 404 never counts as ready.
-            if [ "$fn" = "exercises" ]; then
+            # header ("Missing auth token"), public-config answers 200, and
+            # the other functions are POST-only, so they answer 405 ("Method
+            # GET not allowed"). A function that is not being served is a 404
+            # from the gateway, so 404 never counts as ready.
+            if [ "$fn" = "exercises" ] || [ "$fn" = "public-config" ]; then
               expected="200 401"
             else
               expected="405"
