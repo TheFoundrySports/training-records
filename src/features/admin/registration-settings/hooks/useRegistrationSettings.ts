@@ -20,7 +20,13 @@ interface UpdateSettingsResponse {
 }
 
 async function fetchSettings(): Promise<RegistrationSettings> {
-  const { data, error } = await supabase.functions.invoke<RegistrationSettingsResponse>('registration-settings')
+  // The read is a GET: the function's GET returns the settings, while its
+  // POST is the admin-only update. Without the method the functions client
+  // sends a POST, and the page could not load at all.
+  const { data, error } = await supabase.functions.invoke<RegistrationSettingsResponse>(
+    'registration-settings',
+    { method: 'GET' },
+  )
 
   if (error) {
     throw new Error(error.message ?? 'Failed to fetch settings')
@@ -46,9 +52,12 @@ export function useUpdateRegistrationSettings() {
 
   const mutation = useMutation({
     mutationFn: async (input: UpdateSettingsInput) => {
-      const { data, error } = await supabase.functions.invoke<UpdateSettingsResponse>('registration-settings', {
-        body: input,
-      })
+      const { data, error } = await supabase.functions.invoke<UpdateSettingsResponse>(
+        'registration-settings',
+        {
+          body: input,
+        },
+      )
 
       if (error) {
         throw new Error(error.message ?? 'Failed to update settings')

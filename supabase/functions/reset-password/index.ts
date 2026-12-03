@@ -31,8 +31,7 @@ function jsonResponse(data: unknown, status = 200) {
 
 // Password strength validation regex
 // Requires: 8+ chars, lowercase, uppercase, digit, symbol
-const PASSWORD_REGEX =
-  /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z\d\s]).{8,}$/
+const PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z\d\s]).{8,}$/
 
 function validatePassword(password: string): { valid: boolean; message?: string } {
   if (!PASSWORD_REGEX.test(password)) {
@@ -102,18 +101,27 @@ export default async function handler(req: Request): Promise<Response> {
     )
   }
 
-  // Verify token using magic link verification
+  // Resolve the reset token to the user it belongs to.
+  //
+  // `auth.admin.getUserByLink` does not exist in the installed supabase-js
+  // (@supabase/auth-js 2.106.2 has no such method), so the function threw and
+  // the browser got a plain-text 500 instead of this function's own JSON
+  // error shape. The API that does exist is `auth.verifyOtp` with the
+  // recovery type (GoTrueClient.verifyOtp): it resolves the token to its user
+  // and answers `{ data: { user, session }, error }`.
   const decodedToken = decodeURIComponent(token)
-  const { data: user, error: verifyError } =
-    await supabaseAdmin.auth.admin.getUserByLink(decodedToken)
+  const { data: verifyData, error: verifyError } = await supabaseAdmin.auth.verifyOtp({
+    token_hash: decodedToken,
+    type: 'recovery',
+  })
 
-  if (verifyError || !user) {
+  if (verifyError || !verifyData?.user) {
     console.error('Token verification failed:', verifyError?.message)
     return errorResponse('INVALID_TOKEN', 'Reset link is invalid or has expired', 400)
   }
 
   // Update password
-  const { error: updateError } = await supabaseAdmin.auth.admin.updateUserById(user.id, {
+  const { error: updateError } = await supabaseAdmin.auth.admin.updateUserById(verifyData.user.id, {
     password: newPassword,
   })
 
