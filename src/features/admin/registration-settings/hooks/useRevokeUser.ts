@@ -1,4 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
+import { EDGE_FUNCTION_TIMEOUT_MS } from '@/lib/edge-function'
 import { supabase } from '@/lib/supabase'
 import type { RevokeUserInput } from '../registration-settings.types'
 
@@ -13,6 +14,7 @@ export function useRevokeUser() {
     mutationFn: async (input: RevokeUserInput) => {
       const { data, error } = await supabase.functions.invoke<RevokeResponse>('revoke-user', {
         body: { user_id: input.userId, action: input.action },
+        timeout: EDGE_FUNCTION_TIMEOUT_MS,
       })
 
       if (error) {

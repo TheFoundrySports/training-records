@@ -1,18 +1,7 @@
 import { useMutation } from '@tanstack/react-query'
+import { EDGE_FUNCTION_PROVIDER_TIMEOUT_MS } from '@/lib/edge-function'
 import { supabase } from '@/lib/supabase'
 import type { CreateInviteInput } from '../create-user.types'
-
-/**
- * The bound a function call gets.
- *
- * The same bound the shared helper gives every edge function call
- * (`src/lib/edge-function.ts`), and the same bound the app gives its own
- * network calls: the role lookup in `src/features/auth/AuthContext.tsx`
- * bounds itself at 5 seconds (`ROLE_LOOKUP_TIMEOUT_MS`). One convention for
- * how long the app waits, so a function that never answers ends in the app's
- * normal error path instead of a spinner that never stops.
- */
-const EDGE_FUNCTION_TIMEOUT_MS = 5000
 
 interface CreateInviteResponse {
   success: boolean
@@ -30,7 +19,10 @@ export function useCreateInvite() {
         'create-invite',
         {
           body: input,
-          timeout: EDGE_FUNCTION_TIMEOUT_MS,
+          // The function sends the invitation through the mail relay, which
+          // talks to a provider over the network: the bound a provider call
+          // gets, not the one a database call gets.
+          timeout: EDGE_FUNCTION_PROVIDER_TIMEOUT_MS,
         },
       )
 

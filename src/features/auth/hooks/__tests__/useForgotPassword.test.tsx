@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import type { ReactNode } from 'react'
+import { EDGE_FUNCTION_PROVIDER_TIMEOUT_MS, invokeFunction } from '@/lib/edge-function'
 import { useForgotPassword } from '../useForgotPassword'
-import { invokeFunction } from '@/lib/edge-function'
 
 // ── Mock supabase client ─────────────────────────────────────────────────────
 // The hook reaches the Edge Function through the real `invokeFunction`
@@ -22,6 +24,18 @@ vi.mock('@/lib/supabase', () => ({
 }))
 
 const fetchMock = vi.fn()
+
+// ── The bound ────────────────────────────────────────────────────────────────
+// The bound is defined ONCE, in the shared module (`src/lib/edge-function.ts`),
+// and every call site imports it. This call does NOT only touch the database:
+// the function sends the reset mail through the relay, which talks to a
+// provider over the network. So it gets the bound a provider call gets - the
+// repository's own server-side convention for an outbound provider call
+// (`supabase/functions/workout-notes-ai/index.ts`).
+const TIMEOUT_MS = 30000
+
+/** The hook's source, for the structural check that the bound is not redeclared. */
+const HOOK_SOURCE = readFileSync(resolve(__dirname, '../useForgotPassword.ts'), 'utf8')
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -73,6 +87,7 @@ describe('useForgotPassword', () => {
   })
 
   afterEach(() => {
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()
   })
@@ -117,6 +132,43 @@ describe('useForgotPassword', () => {
     expect(headersOf(fetchMock.mock.calls[0]).apikey).toBe('test-anon-key')
     expect(headersOf(fetchMock.mock.calls[0]).Authorization).toBe('Bearer test-anon-key')
     expect(result.current.error).toBeNull()
+  })
+
+  it('bounds the request at the 30 seconds a provider call gets', async () => {
+    const queryClient = makeQueryClient()
+    fetchMock.mockResolvedValueOnce(jsonResponse({ success: true }))
+    // The bound the helper applies to the request, recorded as it is made.
+    const timeoutSpy = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation(() => new AbortController().signal)
+
+    const { result } = renderHook(() => useForgotPassword(), {
+      wrapper: makeWrapper(queryClient),
+    })
+
+    await result.current.requestReset('test@example.com')
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+
+    // The function sends the reset mail through the mail relay, so the call
+    // waits on a provider: it gets the bound a provider call gets, not the
+    // one a database call gets.
+    expect(timeoutSpy).toHaveBeenCalledWith(TIMEOUT_MS)
+    // The bound this call uses is the one the shared module defines.
+    expect(TIMEOUT_MS).toBe(EDGE_FUNCTION_PROVIDER_TIMEOUT_MS)
+  })
+
+  it('takes the bound from the shared module instead of declaring its own', () => {
+    // Why a structural check: the bound is a value, so a hook that declared
+    // its own copy would behave the same. The rule that keeps ONE
+    // definition is a structural one, and it is the rule that matters the
+    // day the shared bound changes.
+    expect(HOOK_SOURCE).not.toMatch(
+      /const\s+(EDGE_FUNCTION_TIMEOUT_MS|EDGE_FUNCTION_PROVIDER_TIMEOUT_MS)\s*=/,
+    )
+    expect(HOOK_SOURCE).toMatch(
+      /import\s*\{[^}]*EDGE_FUNCTION_PROVIDER_TIMEOUT_MS[^}]*\}\s*from\s*'@\/lib\/edge-function'/,
+    )
   })
 
   it('returns isSuccess true on successful request', async () => {

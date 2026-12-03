@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import type { ReactNode } from 'react'
+import { EDGE_FUNCTION_TIMEOUT_MS } from '@/lib/edge-function'
 import { useAcceptInvite } from '../useAcceptInvite'
 
 // ── Mock supabase client ────────────────────────────────────────────────────
@@ -17,11 +20,14 @@ vi.mock('@/lib/supabase', () => ({
 }))
 
 // ── The bound ──────────────────────────────────────────────────────────────────
-// The same bound the shared helper gives an edge function call
-// (`src/lib/edge-function.ts`), and the same bound the role lookup uses
-// (`ROLE_LOOKUP_TIMEOUT_MS`, `src/features/auth/AuthContext.tsx`): one
-// convention for how long the app waits for a function.
+// The bound is defined ONCE, in the shared module (`src/lib/edge-function.ts`),
+// and every call site imports it. This call only touches the database, so it
+// gets the database bound - the same one the role lookup uses
+// (`ROLE_LOOKUP_TIMEOUT_MS`, `src/features/auth/AuthContext.tsx`).
 const TIMEOUT_MS = 5000
+
+/** The hook's source, for the structural check that the bound is not redeclared. */
+const HOOK_SOURCE = readFileSync(resolve(__dirname, '../useAcceptInvite.ts'), 'utf8')
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -82,6 +88,19 @@ describe('useAcceptInvite', () => {
     // helper uses, so the app has ONE convention for it.
     const [, options] = mockInvoke.mock.calls[0]
     expect(options).toMatchObject({ timeout: TIMEOUT_MS })
+    // The bound this call uses is the one the shared module defines.
+    expect(TIMEOUT_MS).toBe(EDGE_FUNCTION_TIMEOUT_MS)
+  })
+
+  it('takes the bound from the shared module instead of declaring its own', () => {
+    // Why a structural check: the bound is a value, so a hook that declared
+    // its own copy would behave the same. The rule that keeps ONE
+    // definition is a structural one, and it is the rule that matters the
+    // day the shared bound changes.
+    expect(HOOK_SOURCE).not.toMatch(/const\s+EDGE_FUNCTION_TIMEOUT_MS\s*=/)
+    expect(HOOK_SOURCE).toMatch(
+      /import\s*\{[^}]*EDGE_FUNCTION_TIMEOUT_MS[^}]*\}\s*from\s*'@\/lib\/edge-function'/,
+    )
   })
 
   it('throws error when token is invalid', async () => {

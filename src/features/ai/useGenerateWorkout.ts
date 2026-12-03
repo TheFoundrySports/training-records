@@ -1,4 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
+import { EDGE_FUNCTION_PROVIDER_TIMEOUT_MS } from '@/lib/edge-function'
 import { supabase } from '@/lib/supabase'
 import { workoutSchema, type WorkoutFormValues } from '@/features/workouts/workout.schema'
 
@@ -33,6 +34,9 @@ export function useGenerateWorkout() {
     mutationFn: async (prompt: string): Promise<WorkoutProposal> => {
       const { data, error } = await supabase.functions.invoke<unknown>('ai-generate', {
         body: { prompt },
+        // The function asks an AI provider for the workout: the bound a
+        // provider call gets, not the one a database call gets.
+        timeout: EDGE_FUNCTION_PROVIDER_TIMEOUT_MS,
       })
 
       if (error) {

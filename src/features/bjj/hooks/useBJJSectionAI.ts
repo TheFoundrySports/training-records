@@ -13,6 +13,7 @@
  * `error` / `reset`); the only change is the result type gaining `rolls`.
  */
 import { useMutation } from '@tanstack/react-query'
+import { EDGE_FUNCTION_PROVIDER_TIMEOUT_MS } from '@/lib/edge-function'
 import { supabase } from '@/lib/supabase'
 import { parseBJJSectionAIResponse } from '../ai/parseBJJSectionAIResponse'
 import type { BJJRollProposal } from '../bjj.schema'
@@ -41,6 +42,9 @@ export function useBJJSectionAI() {
           section_goal: input.section_goal,
           raw_description: input.raw_description,
         },
+        // The function asks an AI provider for the section: the bound a
+        // provider call gets, not the one a database call gets.
+        timeout: EDGE_FUNCTION_PROVIDER_TIMEOUT_MS,
       })
 
       if (error) {

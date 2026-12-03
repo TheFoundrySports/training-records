@@ -1,4 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
+import { EDGE_FUNCTION_PROVIDER_TIMEOUT_MS } from '@/lib/edge-function'
 import { supabase } from '@/lib/supabase'
 
 interface WorkoutNotesAIInput {
@@ -18,6 +19,9 @@ export function useWorkoutNotesAI() {
           body: {
             notes: input.notes,
           },
+          // The function asks an AI provider for the enhanced notes: the
+          // bound a provider call gets, not the one a database call gets.
+          timeout: EDGE_FUNCTION_PROVIDER_TIMEOUT_MS,
         },
       )
 

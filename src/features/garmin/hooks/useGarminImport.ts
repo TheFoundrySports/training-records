@@ -1,5 +1,6 @@
 import { useMutation } from '@tanstack/react-query'
 import { FunctionsHttpError } from '@supabase/supabase-js'
+import { EDGE_FUNCTION_PROVIDER_TIMEOUT_MS } from '@/lib/edge-function'
 import { supabase } from '@/lib/supabase'
 import type { ImportResult, TrainingEvaluation } from '../garmin.types'
 
@@ -44,7 +45,12 @@ export function useGarminImport() {
     mutationFn: async (garminActivityId: string): Promise<TrainingEvaluation | null> => {
       const { data, error } = await supabase.functions.invoke<EvaluationApiResponse>(
         'training-evaluation',
-        { body: { garmin_activity_id: garminActivityId } },
+        {
+          body: { garmin_activity_id: garminActivityId },
+          // The function asks an AI provider for the evaluation: the bound a
+          // provider call gets, not the one a database call gets.
+          timeout: EDGE_FUNCTION_PROVIDER_TIMEOUT_MS,
+        },
       )
 
       if (error) {
@@ -70,6 +76,10 @@ export function useGarminImport() {
 
       const { data, error } = await supabase.functions.invoke<ImportResult>('garmin-import', {
         body: formData,
+        // The function parses the uploaded FIT file: the bound a call that
+        // carries a file over the network gets, not the one a database call
+        // gets.
+        timeout: EDGE_FUNCTION_PROVIDER_TIMEOUT_MS,
       })
 
       if (error) {

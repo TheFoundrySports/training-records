@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { invokeFunction } from '../edge-function'
+import {
+  EDGE_FUNCTION_PROVIDER_TIMEOUT_MS,
+  EDGE_FUNCTION_TIMEOUT_MS,
+  invokeFunction,
+} from '../edge-function'
 
 // ── Mock supabase client ─────────────────────────────────────────────────────
 // The helper reads the session before it calls the function, so the client is
@@ -132,6 +136,51 @@ describe('invokeFunction', () => {
     const init = fetchMock.mock.calls[0][1] as RequestInit
     expect(init.signal).toBeInstanceOf(AbortSignal)
     expect(init.signal?.aborted).toBe(false)
+  })
+
+  // ── The bound the helper applies: the default, and the one a caller names ──
+  it('bounds the request at the database bound when the caller names none', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ success: true }))
+
+    // The bound the helper applies to the request, recorded as it is made.
+    const timeoutSpy = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation(() => new AbortController().signal)
+
+    await invokeFunction({
+      name: 'request-password-reset',
+      body: { email: 'test@example.com' },
+    })
+
+    // A function that only touches the database gets the database bound:
+    // the default of the helper IS that bound, so a call site that names no
+    // bound of its own is still bounded.
+    expect(timeoutSpy).toHaveBeenCalledWith(EDGE_FUNCTION_TIMEOUT_MS)
+    // The bound the shared module defines is the one the helper defaults to.
+    expect(TIMEOUT_MS).toBe(EDGE_FUNCTION_TIMEOUT_MS)
+  })
+
+  it('bounds the request at the bound the caller names', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ success: true }))
+
+    // The signal the helper hands to `fetch`, so the test can prove the
+    // request carries the caller's bound and not another one.
+    const controller = new AbortController()
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => controller.signal)
+
+    await invokeFunction({
+      name: 'request-password-reset',
+      body: { email: 'test@example.com' },
+      timeoutMs: EDGE_FUNCTION_PROVIDER_TIMEOUT_MS,
+    })
+
+    // A call that waits on somebody else - an AI provider, the mail relay, a
+    // file on its way over the network - names the longer bound, and the
+    // helper hands exactly that bound to the request.
+    expect(timeoutSpy).toHaveBeenCalledWith(EDGE_FUNCTION_PROVIDER_TIMEOUT_MS)
+
+    const init = fetchMock.mock.calls[0][1] as RequestInit
+    expect(init.signal).toBe(controller.signal)
   })
 
   // ── The behaviour that must not change ──
