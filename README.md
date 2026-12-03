@@ -13,6 +13,7 @@ A workout tracking web app for athletes — log CrossFit/functional workouts and
 - [Local Setup](#local-setup)
 - [Seed Data](#seed-data)
 - [Scripts](#scripts)
+- [E2E Tests](#e2e-tests)
 - [AI Integration](#ai-integration)
 - [User Roles](#user-roles)
 - [Database](#database)
@@ -231,6 +232,86 @@ users.
 | `npm test` | Vitest (watch mode) |
 | `npm run test:coverage` | Vitest with v8 coverage report |
 | `npm run test:e2e` | Playwright E2E tests |
+
+---
+
+## E2E Tests
+
+The Playwright specs live in `e2e/` and run against the **local Supabase stack** — never against a hosted project. They drive the real app in a real browser, so the database, the seeded users and the Edge Functions the specs call all have to be up locally first.
+
+### Prerequisites
+
+Run these from the repository root, in this order:
+
+```bash
+# 1. Start the local Supabase stack (database, auth, storage)
+supabase start
+
+# 2. Apply the migrations and seed the reference data
+supabase db reset
+
+# 3. Create the seeded users the specs log in with
+bash scripts/seed-users.sh
+```
+
+`supabase db reset` applies every migration and runs `supabase/seed.sql`. The seed script then creates the three users the specs use — `athlete1@example.com` and `athlete2@example.com` (athletes) and `admin@example.com` (admin), all with the password `Password123!` (see [Seed Data](#seed-data)).
+
+> The seed script reaches the local Supabase auth container with `docker exec`, and it takes the container name from the name of the working directory (`supabase_auth_<folder name>`). Run it from the same checkout you started Supabase in; `SUPABASE_AUTH_CONTAINER` overrides the name.
+
+### Edge Functions the specs call
+
+`supabase functions serve` takes ONE function name, so each function the specs call needs its own process — and the runtime takes a moment to come up before the specs run:
+
+```bash
+supabase functions serve exercises
+supabase functions serve register-user
+```
+
+| Function | Spec that calls it |
+|----------|--------------------|
+| `exercises` | the public-WOD specs (the exercise picker they open) |
+| `register-user` | the registration spec (`e2e/register.spec.ts`) |
+| `create-invite` | the invite spec — being written |
+| `accept-invite` | the invite spec — being written |
+| `admin-create-user` | the admin-user spec — being written |
+| `request-password-reset` | the reset spec — being written |
+| `reset-password` | the reset spec — being written |
+
+### Running the suite locally
+
+```bash
+pnpm exec playwright test --project=anon --project=chromium --project=admin --reporter=list
+```
+
+Playwright starts the dev server itself (the `webServer` block in `playwright.config.ts`), unless one is already listening on that port. The default port is **5173**; when another application already holds it, pick a free one with `PLAYWRIGHT_PORT`:
+
+```bash
+PLAYWRIGHT_PORT=5180 pnpm exec playwright test --project=anon --project=chromium --project=admin --reporter=list
+```
+
+CI uses the default port.
+
+### The three projects
+
+| Project | Session | Storage state |
+|---------|---------|---------------|
+| `anon` | none — no session | — |
+| `chromium` | the athlete session | `.auth/athlete.json` |
+| `admin` | the admin session | `.auth/admin.json` |
+
+The storage states are written by `e2e/auth.setup.ts`: it logs in as `athlete1@example.com` and as `admin@example.com` and saves the session of each.
+
+### In CI
+
+The `e2e` job in `.github/workflows/ci.yml` runs the same three projects on every pull request, against its own local Supabase stack.
+
+### The plan behind the suite
+
+`odd/tasks/auth-e2e.md` holds the specs of the suite, the triage of the dormant specs and the record of the app defects the suite found.
+
+### Unit tests
+
+`pnpm test -- --run` runs the Vitest suite — no browser and no local stack needed.
 
 ---
 

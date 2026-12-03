@@ -54,13 +54,13 @@ export default defineConfig({
         storageState: '.auth/athlete.json',
       },
       dependencies: ['setup'],
-      // The nine feature specs of this project, and nothing else. The a11y
+      // The feature specs of this project, and nothing else. The a11y
       // specs, the calendar spec, auth.setup.ts, auth.spec.ts and
       // belt-progression.spec.ts each belong to their own project below, so
       // collecting them here would run them a second time under the athlete
       // storage state.
       testMatch:
-        /\/(smoke|bjj-admin-techniques|bjj-dashboard\.d[12]|bjj-workout|garmin-import|load-workout|workout-type-picker|workout-with-format)\.spec\.ts$/,
+        /\/(smoke|bjj-admin-techniques|bjj-dashboard\.d[12]|bjj-workout|garmin-import|load-workout|workout-type-picker|workout-with-format|role)\.spec\.ts$/,
     },
 
     // ── Admin tests (admin session) ───────────────────────────────────────
