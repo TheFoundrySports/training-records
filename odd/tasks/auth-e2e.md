@@ -284,6 +284,39 @@ Every edge function module calls `Deno.serve` at import time, so `deno test --al
 (`NotCapable: Requires net access`); the repository's convention is `deno test --allow-all`, and the untouched
 `accept-invite` test fails identically under `--allow-env`. No CI step runs Deno at all - that is issue #128, still open.
 
+### What the auth specs found (T3-T7)
+
+Four more things the browser found, none of which a unit test would have seen.
+
+**The invitation URL lives only in the page's state.** After a reload the admin cannot get it back: the "Pending Invitations"
+table on `/admin/registration-settings` shows the e-mail, the status, the expiry and a Revoke button, but no token and no URL
+(`RegistrationSettingsPage.tsx`), even though the hook selects `*`. The invitation row survives the failed send; the admin's copy
+of the URL does not.
+
+**The admin "Create User" flow drops its mail failure silently.** `admin-create-user` swallows the failure of its mail
+notification and the app never reports it, unlike the invitation flow, which does report it and shows the URL. Two paths, two
+different behaviours, one of them invisible.
+
+**The login page ignores `?activated=true` and `?registered=true`.** It never reads the query, so the invited user arrives at a
+plain sign-in form with nothing said about the account now being active. The URL is the only observable, and that is what the
+specs assert.
+
+**The invitation URL points at the edge runtime's `APP_URL`**, not at the origin the run serves, so it cannot be opened as-is
+from a run on another port. The invite spec opens the path and token the app showed, on the run's own origin.
+
+### Two constraints the specs have to respect
+
+**No admin spec may sign out.** The `admin` project hands every spec the SAME storage state, and that state holds ONE
+server-side session: signing out revokes it for the whole project, and the failure does not look like a sign-out problem - every
+other admin spec then gets `401 Invalid or expired token` from the edge functions. A browser that should have no session needs
+`storageState: { cookies: [], origins: [] }` explicitly, because `browser.newContext()` inherits the project's storage state.
+
+**The athlete's half of the role rule cannot catch a regression to token-based role resolution.** The seeded athlete's token
+carries no role claim at all, so under such a regression the athlete would still be an athlete and every assertion would still
+pass. The check that would catch it needs a session whose DATABASE role is `athlete` while its TOKEN still claims `admin` - a
+separate user, not the seeded admin, whose shared session the other admin specs depend on. That is a follow-up, not a gap in
+what the suite proves today: the suite proves the role is read from the database and that the admin surface is absent.
+
 ## Log
 
 - L1 (2026-12-01) - user request, verbatim: "we need to test all the features, let's plan e2e testing so we are sure login, registration workflow works"
@@ -310,4 +343,7 @@ Every edge function module calls `Deno.serve` at import time, so `deno test --al
 - L22 (2026-12-02) - decision: the admin-only assertions are no longer quarantined. An admin storage state and an `admin` Playwright project bring them, and the Roll Flow widget had to be fixed for one of them to mean anything: it rendered a blank card because the page handed the shell a flow with no edges
 - L23 (2026-12-02) - evidence: the same emptiness defect exists in the other four dashboard widgets - they hand the shell an object, so an admin with no data sees an empty bar, an empty grid and a 0 donut instead of the empty copy. Recorded, not fixed
 - L24 (2026-12-02) - evidence: the auth flows themselves were broken in ways no test watched. The login page never rendered its "Create one" or "Reset it" links, because the app called `public-config` with POST while the function answers GET; the signed-out reset path threw "Not authenticated"; and the reset function called an API that no longer exists, so the password could never be set. All three are fixed, each with the test that would have caught it
-- L25 (2026-12-12) - decision: the reset URL stays hidden. The invitation URL is shown to the ADMIN, who is entitled to it; a reset URL belongs only in the account owner's mailbox, so the reset spec obtains its token through the same admin API call the app makes internally rather than asking the app for a URL it must not show
+- L25 (2026-12-02) - decision: the reset URL stays hidden. The invitation URL is shown to the ADMIN, who is entitled to it; a reset URL belongs only in the account owner's mailbox, so the reset spec obtains its token through the same admin API call the app makes internally rather than asking the app for a URL it must not show
+- L26 (2026-12-02) - evidence: the auth specs found four more app behaviours the browser sees and no unit test does - the invitation URL survives only in the page's state, the admin create-user flow drops its mail failure silently while the invitation flow reports it, the login page ignores ?activated=true and ?registered=true, and the invitation URL points at the runtime's APP_URL rather than the origin the run serves
+- L27 (2026-12-02) - evidence: two constraints on the suite itself. The admin project shares ONE server-side session, so no admin spec may sign out - and the failure of the others looks like broken functions, not a sign-out. And the athlete's half of the role rule cannot catch a regression to token-based role resolution, because the seeded athlete's token carries no role claim; the check that would catch it needs a user whose database role is athlete while its token still claims admin, which is a follow-up
+- L28 (2026-12-02) - evidence: the environment has two artifacts that make a local run look like a spec defect - the Supabase edge runtime kills Deno isolates under concurrent load, and the Vite dev server full-reloads every open page when any file under the repo root is written. CI runs with one worker and writes nothing during the run, so it is not exposed to either
