@@ -145,70 +145,65 @@ jobs:
       - name: Seed test users
         run: bash scripts/seed-users.sh
 
-      # The public-WOD specs open the exercise picker, which calls the exercises
-      # Edge Function through the Vite proxy (/api/v1 -> SUPABASE_URL/functions/v1),
-      # so the runtime has to be serving it before the tests run.
+      # The specs call these Edge Functions: the public-WOD specs call exercises
+      # through the Vite proxy (/api/v1 -> SUPABASE_URL/functions/v1), the
+      # registration spec calls register-user, the invite spec calls
+      # create-invite and accept-invite, the admin-user spec calls
+      # admin-create-user, and the reset spec calls request-password-reset and
+      # reset-password. create-invite and request-password-reset call send-email
+      # to deliver the mail; it has no API key in CI, so it fails, and that
+      # failure is the behaviour those two specs assert, so it is served anyway:
+      # the call has to reach the function instead of dying at the gateway with
+      # a 404.
+      # supabase functions serve takes ONE function name, so every function
+      # gets its own process, its own log and its own probe.
       # The local Edge Runtime injects SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY
       # from the running stack, so it needs no env file. supabase/.env.local is
       # gitignored and does not exist in CI, and passing --env-file for a missing
       # file makes the runtime refuse to start at all.
-      - name: Serve the edge function the public-WOD specs call
+      - name: Serve the edge functions the specs call
         run: |
-          if [ -f supabase/.env.local ]; then
-            nohup supabase functions serve exercises --env-file supabase/.env.local > /tmp/functions-serve.log 2>&1 &
-          else
-            nohup supabase functions serve exercises > /tmp/functions-serve.log 2>&1 &
-          fi
-          for attempt in $(seq 1 60); do
-            # The function answers 401 to a request without an Authorization
-            # header ("Missing auth token"), which proves the runtime is
-            # serving it; a function that is not being served is a 404 from
-            # the gateway, so 404 never counts as ready.
-            status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
-              -H "apikey: ${VITE_SUPABASE_ANON_KEY}" \
-              "http://127.0.0.1:54321/functions/v1/exercises" || true)"
-            if [ "$status" = "200" ] || [ "$status" = "401" ]; then
-              echo "the edge runtime is serving exercises"
-              exit 0
+          for fn in exercises register-user create-invite accept-invite admin-create-user request-password-reset reset-password send-email; do
+            log="/tmp/serve-$fn.log"
+            if [ -f supabase/.env.local ]; then
+              nohup supabase functions serve "$fn" --env-file supabase/.env.local > "$log" 2>&1 &
+            else
+              nohup supabase functions serve "$fn" > "$log" 2>&1 &
             fi
-            sleep 3
-          done
-          echo "::error::the edge runtime did not start serving exercises"
-          cat /tmp/functions-serve.log
-          exit 1
-
-      # The registration spec signs up through the register-user Edge Function
-      # (src/features/auth/hooks/useRegister.ts:15), so the runtime has to be
-      # serving it before the tests run. supabase functions serve takes ONE
-      # function name, so it needs its own process and its own probe.
-      # The local Edge Runtime injects SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY
-      # from the running stack, so it needs no env file. supabase/.env.local is
-      # gitignored and does not exist in CI, and passing --env-file for a missing
-      # file makes the runtime refuse to start at all.
-      - name: Serve the edge function the registration spec calls
-        run: |
-          if [ -f supabase/.env.local ]; then
-            nohup supabase functions serve register-user --env-file supabase/.env.local > /tmp/functions-serve-register-user.log 2>&1 &
-          else
-            nohup supabase functions serve register-user > /tmp/functions-serve-register-user.log 2>&1 &
-          fi
-          for attempt in $(seq 1 60); do
-            # The function answers 405 to a GET ("Method GET not allowed",
-            # supabase/functions/register-user/index.ts:44-46), which proves
-            # the runtime is serving it; a function that is not being served
-            # is a 404 from the gateway, so 404 never counts as ready.
-            status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
-              -H "apikey: ${VITE_SUPABASE_ANON_KEY}" \
-              "http://127.0.0.1:54321/functions/v1/register-user" || true)"
-            if [ "$status" = "405" ]; then
-              echo "the edge runtime is serving register-user"
-              exit 0
+            # The probe accepts the answer the FUNCTION ITSELF gives to a GET:
+            # exercises answers 401 to a request without an Authorization
+            # header ("Missing auth token"), and the other functions are
+            # POST-only, so they answer 405 ("Method GET not allowed"). A
+            # function that is not being served is a 404 from the gateway, so
+            # 404 never counts as ready.
+            if [ "$fn" = "exercises" ]; then
+              expected="200 401"
+            else
+              expected="405"
             fi
-            sleep 3
+            ready=""
+            for attempt in $(seq 1 60); do
+              status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
+                -H "apikey: ${VITE_SUPABASE_ANON_KEY}" \
+                "http://127.0.0.1:54321/functions/v1/$fn" || true)"
+              for code in $expected; do
+                if [ "$status" = "$code" ]; then
+                  ready="$code"
+                  break
+                fi
+              done
+              if [ -n "$ready" ]; then
+                break
+              fi
+              sleep 3
+            done
+            if [ -z "$ready" ]; then
+              echo "::error::the edge runtime did not start serving $fn"
+              cat "$log"
+              exit 1
+            fi
+            echo "the edge runtime is serving $fn"
           done
-          echo "::error::the edge runtime did not start serving register-user"
-          cat /tmp/functions-serve-register-user.log
-          exit 1
 
       - name: Run E2E tests
         run: pnpm exec playwright test --project=anon --project=chromium --project=admin --reporter=list
