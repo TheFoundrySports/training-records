@@ -166,12 +166,13 @@ Every spec of the nine now runs, and every failure that is left is a deliberate 
 | `e2e/load-workout.spec.ts` | 2/2 pass | the app fix below |
 | `e2e/garmin-import.spec.ts` | 2/2 pass | the mocks now carry the shapes the app reads (`garminActivityId`, `hr_zone_N_seconds`), and the panel assertion is real: no panel before the import, panel after |
 | `e2e/bjj-workout.spec.ts` | 5/5 pass | the route is `/bjj/new`; the save button is "Save workout" and stays disabled until the prefilled rolls are confirmed |
-| `e2e/bjj-dashboard.d1.spec.ts` | 5 pass, 1 quarantined | the presets are tabs; the athlete grid is 4 widgets; the admin-only fifth widget needs an admin session, which does not exist yet |
-| `e2e/bjj-dashboard.d2.spec.ts` | 2 pass, 3 quarantined | the headings are "Recently practiced techniques", "Technique types", "Role balance" and "Roll outcomes"; the Roll Flow widget and its `span-6` cell are admin-only |
+| `e2e/bjj-dashboard.d1.spec.ts` | 5 pass | the presets are tabs; the athlete grid is 4 widgets; the admin-only fifth widget moved to the admin project |
+| `e2e/bjj-dashboard.d2.spec.ts` | 2 pass | the headings are "Recently practiced techniques", "Technique types", "Role balance" and "Roll outcomes"; the Roll Flow widget and its `span-6` cell moved to the admin project |
 | `e2e/bjj-admin-techniques.spec.ts` | 5/5 pass | the role defect below, plus the names are scoped to the row and to the dialog, and the athlete lands on `/workouts` |
 
-The four quarantined assertions are the ones that need an ADMIN session: the fifth dashboard widget, the Roll Flow heading, the
-Roll Flow widget and its `span-6` cell. They come back with the `admin` Playwright project and the admin storage state (T1).
+The four admin-only assertions - the fifth dashboard widget, the Roll Flow heading, the Roll Flow widget and its `span-6` cell - run
+in a new `e2e/bjj-dashboard.admin.spec.ts`, in the `admin` Playwright project, against an admin storage state written by
+`e2e/auth.setup.ts`. None of them is quarantined any more: **no test is skipped for "needs an admin session"**.
 
 ### The one that was not plain drift
 
@@ -220,6 +221,20 @@ number fires no input event, so the form stays invalid. The field's `onChange` s
 react-hook-form clears the value while `useWatch` falls back to the default. The old spec hid it (`fill('')` then `fill('90')`,
 and the second fill is a no-op because the input already shows 90); the spec now sets a different duration and says why.
 
+### The Roll Flow widget rendered a blank card - FIXED
+
+The dashboard page handed the widget shell its roll flow even when the flow had no edges, so the shell's `isEmpty` check could
+not read it as empty: the card showed its head and nothing else. The page now hands the shell `null` when the flow has no
+edges - the same "no data" the four sibling widgets already pass - and the shell renders its empty-state copy.
+
+### The other four dashboard widgets never reach their empty state - still open
+
+The same shape, in the other direction: "Recently practiced techniques", "Technique types", "Role balance" and "Roll outcomes"
+hand the shell an OBJECT, so `isEmpty` is false even when their arrays are empty. An admin with no data sees an empty
+`.role-stacked` bar, an empty `.outcome-grid` and a 0 donut, while the widgets themselves document that the shell shows the
+copy when their arrays are empty. The specs assert "the bar OR the copy", so they pass either way - which is why this stayed
+hidden.
+
 ## Log
 
 - L1 (2026-12-01) - user request, verbatim: "we need to test all the features, let's plan e2e testing so we are sure login, registration workflow works"
@@ -243,3 +258,5 @@ and the second fill is a no-op because the input already shows 90); the spec now
 - L19 (2026-12-02) - decision: the crash is fixed in the app, not worked around in the specs. `WorkoutFormPage` now wraps its form in the app's own `<Form {...form}>` provider, the convention the four other form pages use, and the three quarantined specs are enabled again with their assertions untouched
 - L20 (2026-12-02) - evidence: all nine dormant specs now run. The four that stay quarantined need an ADMIN session - the fifth dashboard widget, the Roll Flow heading, the Roll Flow widget and its span-6 cell - and no admin storage state exists yet, which is T1
 - L21 (2026-12-02) - evidence: a third app defect showed up while the BJJ specs were realigned: clearing the BJJ duration field leaves the form invalid while the input still shows the old value. It is recorded, not fixed
+- L22 (2026-12-02) - decision: the admin-only assertions are no longer quarantined. An admin storage state and an `admin` Playwright project bring them, and the Roll Flow widget had to be fixed for one of them to mean anything: it rendered a blank card because the page handed the shell a flow with no edges
+- L23 (2026-12-02) - evidence: the same emptiness defect exists in the other four dashboard widgets - they hand the shell an object, so an admin with no data sees an empty bar, an empty grid and a 0 donut instead of the empty copy. Recorded, not fixed

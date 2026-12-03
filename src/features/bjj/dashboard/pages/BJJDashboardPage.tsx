@@ -61,6 +61,13 @@ export function BJJDashboardPage() {
   const subtitle = data?.subtitle ?? composeDashboardSubtitle(window)
   const generatedAt = data?.generated_at ?? '—'
 
+  // The Roll Flow widget's dataset is its edges: a flow with no edges has
+  // nothing to show, so the page hands the widget shell `null` and the shell
+  // renders its REQ-BD5 empty-state copy — the same empty path the other
+  // widgets on this page use — instead of an empty card.
+  const rollFlow = data?.roll_flow ?? null
+  const rollFlowPayload = rollFlow?.edges?.length ? rollFlow : null
+
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
@@ -142,11 +149,9 @@ export function BJJDashboardPage() {
                           {composeRollFlowTag(window, data?.total_rolls ?? 0)}
                         </span>
                       }
-                      data={data?.roll_flow ?? null}
+                      data={rollFlowPayload}
                     >
-                      {data ? (
-                        <RollFlowWidget data={data.roll_flow} window={window} />
-                      ) : null}
+                      {data ? <RollFlowWidget data={data.roll_flow} window={window} /> : null}
                     </DashboardWidgetShell>
                   ) : null}
                 </>
