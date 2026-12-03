@@ -270,13 +270,24 @@ legitimate way - the same admin API call `request-password-reset` makes internal
 deliberately does not show. The spec asserts that no reset link is rendered, so a future "helpful" change that surfaced one
 would fail it.
 
-### The shared function helper has no timeout - still open
+### The shared function helper had no timeout - FIXED
 
-`src/lib/edge-function.ts` calls `fetch` with no `AbortController` and no timeout. When the edge runtime kills an isolate
+`src/lib/edge-function.ts` called `fetch` with no `AbortController` and no timeout. When the edge runtime killed an isolate
 under load (it does - the local runtime logged "CPU time soft limit reached" repeatedly while three writers ran suites at
-once), the request never answers: the visitor stares at "Sending..." or "Resetting..." for ever, with no error and no
-timeout. A bounded request would turn that hang into the app's normal error path. The E2E specs see the symptom as a
-15-second wait that never resolves into a success state; the fix belongs in the helper, not in the specs.
+once), the request never answered: the visitor stared at "Sending..." or "Resetting..." for ever, with no error and no
+timeout.
+
+There is now ONE place that defines a bound, and every call site imports it: `EDGE_FUNCTION_TIMEOUT_MS` (5 seconds, for a
+call that only touches the database - the same bound the role lookup uses) and `EDGE_FUNCTION_PROVIDER_TIMEOUT_MS` (30
+seconds, for a call that waits on an AI provider, the mail relay, or carries a file - the repository's own server-side
+convention, so the client never gives up before the server does). All 14 `supabase.functions.invoke` call sites and the one
+helper call are bounded, and each family has a test that pins both the value it uses and that its hook does not declare its
+own copy.
+
+Two things this did NOT fix: a call that waits on a provider can now show a spinner for up to 30 seconds, and
+`create-invite` still inserts the invitation row BEFORE it sends the mail, so a relay slower than the bound leaves an
+invitation the admin never sees the URL of. The window narrowed from 5 seconds to 30; closing it properly needs a
+server-side change - return the URL before the send, or let the admin re-read the pending invitation.
 
 ### Deno tests need --allow-all, and CI has no Deno job at all
 
@@ -347,3 +358,5 @@ what the suite proves today: the suite proves the role is read from the database
 - L26 (2026-12-02) - evidence: the auth specs found four more app behaviours the browser sees and no unit test does - the invitation URL survives only in the page's state, the admin create-user flow drops its mail failure silently while the invitation flow reports it, the login page ignores ?activated=true and ?registered=true, and the invitation URL points at the runtime's APP_URL rather than the origin the run serves
 - L27 (2026-12-02) - evidence: two constraints on the suite itself. The admin project shares ONE server-side session, so no admin spec may sign out - and the failure of the others looks like broken functions, not a sign-out. And the athlete's half of the role rule cannot catch a regression to token-based role resolution, because the seeded athlete's token carries no role claim; the check that would catch it needs a user whose database role is athlete while its token still claims admin, which is a follow-up
 - L28 (2026-12-02) - evidence: the environment has two artifacts that make a local run look like a spec defect - the Supabase edge runtime kills Deno isolates under concurrent load, and the Vite dev server full-reloads every open page when any file under the repo root is written. CI runs with one worker and writes nothing during the run, so it is not exposed to either
+- L29 (2026-12-02) - decision: the edge-function bounds are ONE definition per kind of call - 5 seconds for a database call, 30 for a call that waits on a provider - because the first attempt at a single bound was wrong: it would have cut the mail relay off mid-flight, and since `create-invite` inserts the invitation row before it sends the mail, that would have produced an invitation that exists while the admin never gets the URL
+- L30 (2026-12-02) - evidence: the final verification, with the stale dev server killed and one worker, the way CI runs it: 63 passed, 0 failed, 0 skipped across the three projects. The unit suite: 148 files, 1374 passed, 3 pre-existing skips
