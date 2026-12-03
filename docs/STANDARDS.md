@@ -60,13 +60,21 @@ See [README.md](../README.md) for full setup instructions.
 | Layer | Tool |
 |-------|------|
 | Unit / integration | Vitest + React Testing Library |
-| E2E (manual) | Playwright |
+| E2E (automated) | Playwright |
 
 ```bash
 pnpm test           # run all unit tests (watch mode)
 pnpm test -- --run  # run all unit tests (CI mode)
-pnpm run test:e2e   # run Playwright smoke tests (requires running app)
+pnpm run test:e2e   # run every Playwright project
 ```
+
+The E2E suite is automated, not a manual smoke test: the `e2e` job in `.github/workflows/ci.yml` runs it on every pull request against its own local Supabase stack. The three projects that job runs cover 15 spec files (57 tests):
+
+```bash
+pnpm exec playwright test --project=anon --project=chromium --project=admin --reporter=list
+```
+
+A local run needs the stack up first: `supabase start` → `supabase db reset` → `bash scripts/seed-users.sh` → `supabase functions serve <fn>` for every Edge Function the specs call. Playwright starts the dev server itself; set `PLAYWRIGHT_PORT` when port 5173 is taken. See [README → E2E Tests](../README.md#e2e-tests) for the full procedure.
 
 Tests live next to the source files they test (`*.test.tsx` / `*.test.ts`). Playwright specs live in `e2e/`.
 

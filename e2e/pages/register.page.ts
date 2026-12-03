@@ -23,12 +23,15 @@ export class RegisterPage {
    * `public-config` function says the registration is open, so it is the
    * entry point of the public sign-up flow.
    *
-   * KNOWN APP DEFECT: the app never renders it. `usePublicConfig` invokes
-   * the function without a method (`src/features/auth/hooks/usePublicConfig.ts:14`),
-   * so the call is a POST, and the function only answers GET
-   * (`supabase/functions/public-config/index.ts:27-29`) — it answers 405, the
-   * query fails and `registrationMode` stays null, so the block that renders
-   * the link (`src/features/auth/LoginPage.tsx:88-102`) never renders.
+   * FIXED (2026-12-02): the link is rendered again. `usePublicConfig` used to
+   * invoke the function without a method
+   * (`src/features/auth/hooks/usePublicConfig.ts:14`), so the call was a POST,
+   * and the function only answers GET
+   * (`supabase/functions/public-config/index.ts:27-29`) — it answered 405, the
+   * query failed and `registrationMode` stayed null, so the block that renders
+   * the link (`src/features/auth/LoginPage.tsx:88-102`) never rendered. The
+   * call now names `method: 'GET'`, and `e2e/register.spec.ts` asserts that
+   * this link is visible on the login page and opens the sign-up form.
    */
   readonly registerLink: Locator
 
