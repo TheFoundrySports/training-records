@@ -1,0 +1,25 @@
+-- =========================================================
+-- Go-live P0 (S2): the public anon key must not read `invitations`
+--
+-- The policy "Public can validate token"
+-- (20260527000002_invitations.sql) was `for select using (true)`, so every
+-- request carrying only the public anon key could read every invitation row:
+-- the token that accepts an invitation and the invited e-mail address.
+--
+-- The policy was vestigial, no client depended on it:
+--   - accept-invite, register-user and create-invite read the invitations
+--     with the service-role key, which bypasses RLS,
+--   - the only browser read is the signed-in admin's list
+--     (src/features/admin/registration-settings/hooks/useInvitations.ts),
+--     and that one is covered by the policy "Admins have full access to
+--     invitations", which this migration leaves untouched.
+--
+-- The token is the capability: it is validated in accept-invite and in
+-- register-user, both of which run with the service role, never by a browser
+-- read of the table. Removing the anonymous read therefore breaks nothing.
+--
+-- Only the policy is dropped. The table, its columns, its indexes, the
+-- grants and the admin policy stay as they are.
+-- =========================================================
+
+drop policy if exists "Public can validate token" on public.invitations;

@@ -1,0 +1,120 @@
+# v1.0 go-live P0 — security blockers and production path
+
+Closes the P0 items of the "Go live with v1.0" checklist that are code, not operator action.
+Hosting target, Supabase Dashboard configuration and production secrets stay with the user.
+
+## Specs
+
+### S1 — Scope, approved by the user
+
+User approval, verbatim: "let;s go fro P0"
+
+In scope: the P0 group of the checklist "Go live with v1.0" that can be delivered as repository changes —
+the two security blockers (S2, S3), the production database path (S4, S5) and the production
+environment documentation (S6).
+
+Out of scope, because they need a human decision or production credentials: choosing the hosting
+target and its SPA fallback, setting Site URL / redirect URLs in the Supabase Dashboard, provisioning
+`RESEND_API_KEY` and verifying a sending domain, and configuring SMTP.
+
+### S2 — No anonymous read of `invitations`
+
+`supabase/migrations/20260527000002_invitations.sql:31-35` grants:
+
+```sql
+CREATE POLICY "Public can validate token"
+  ON invitations FOR SELECT
+  USING (true);
+```
+
+After this work, a request carrying only the public anon key must read zero rows from `invitations`.
+The signed-in admin's list must keep working: `src/features/admin/registration-settings/hooks/useInvitations.ts:5`
+reads the table with the admin's JWT and is covered by the policy `"Admins have full access to invitations"`
+(`supabase/migrations/20260527000002_invitations.sql:22-29`).
+
+Evidence that no client depends on the anonymous policy: every invitation read in the application is
+service-role — `supabase/functions/accept-invite/index.ts:79`, `supabase/functions/create-invite/index.ts:97`,
+`supabase/functions/register-user/index.ts:86`.
+
+### S3 — `send-email` accepts only its service-role callers
+
+`supabase/functions/send-email/index.ts` currently has no authorization check: any caller can POST
+`{ to, subject, html }` and the function relays it through Resend.
+
+After this work, a POST without a valid service-role bearer must be rejected. These must not change:
+
+- A GET must still answer `405` with `Method ${req.method} not allowed` **before** any authorization
+  check, because the CI readiness probe sends only an `apikey` header and expects 405
+  (`.github/workflows/ci.yml:173-190`).
+- A missing Resend key must still answer `500` with `Resend API key not configured`.
+- `request-password-reset` must still answer `500` with `{"error":{"code":"INTERNAL_ERROR","message":"Failed to send reset email"}}`
+  (`e2e/reset.spec.ts:195-201`).
+- `create-invite` must still return `notification_sent: false` **and** the invite URL
+  (`e2e/invite.spec.ts:84-99`).
+
+Both existing callers are function-to-function and already send the service-role key as bearer:
+`supabase/functions/create-invite/index.ts:155-160` and `supabase/functions/request-password-reset/index.ts:121-126`.
+The check must compare against `Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')` at runtime, never a hardcoded
+key shape: the hosted key may be `sb_secret_…` while the local one is a legacy JWT.
+
+### S4 — A guarded production migration path exists
+
+The repository has no way to apply migrations to the hosted project: the only command anywhere is
+`supabase db push --local` (`scripts/seed-users.sh:4`). After this work there is a documented, guarded
+path for `supabase db push --linked` that shows what is pending and cannot run destructively by accident.
+
+### S5 — The reference catalog reaches production, the demo data does not
+
+The catalog the application needs — categories, equipment, exercises, public WODs, `ai_settings`,
+BJJ techniques — exists only in `supabase/seed.sql`, which is labelled "Seed data for local development only".
+No migration inserts it. After this work the catalog is applied by a migration, while the demo users
+(`admin@example.com` / `Password123!`, `scripts/seed-users.sh:78`) and their sample workouts stay local-only.
+
+### S6 — Production environment and deployment are documented
+
+Every variable the production deployment needs is documented, including `APP_URL` (without which
+`supabase/functions/request-password-reset/index.ts:60-68` returns 500), `RESEND_API_KEY`, the browser-exposed
+`VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` (`src/lib/supabase.ts:3-4`), and the requirement that
+`ALLOW_TEST_SUPABASE_CLIENT` stays unset in production. This closes the unmet release criterion
+"environment variables documented" (`odd/tasks/v1.0-release.md:169`).
+
+### S7 — Nothing regresses
+
+The E2E suite stays at 63 passed, 0 failed, 0 skipped across the `anon`, `chromium` and `admin` projects.
+The unit suite stays at 148 files, 1374 passed, 3 pre-existing skips.
+
+## Tasks
+
+| ID | Specs | Task | Route | Commit |
+| --- | --- | --- | --- | --- |
+| T1 | S1, S2, S7 | Drop the anonymous SELECT policy on `invitations`; prove with an integration test that anon reads zero rows and the admin still reads the list | gentle-ai-worker | pending |
+| T2 | S1, S3, S7 | Guard `send-email` with a service-role bearer check placed after the method check; prove with a spec that an anonymous POST is rejected and the failure contracts hold | gentle-ai-worker | pending |
+| T3 | S1, S4 | Guarded production migration path (`supabase db push --linked`) with a pending-migration preview and an explicit confirmation | gentle-ai-worker | pending |
+| T4 | S1, S5, S7 | Move the reference catalog into an idempotent migration; keep demo users and sample workouts out of it | gentle-ai-worker | pending |
+| T5 | S1, S6 | Production environment variables and a deployment runbook | gentle-ai-worker | pending |
+
+## Log
+
+- L1 (2026-12-08) - user request, verbatim: "let;s go fro P0"
+- L2 (2026-12-08) - evidence: the go-live assessment found no hosting config, no deploy workflow and no
+  production migration path anywhere in the repository; CI builds a throwaway local Supabase stack, so
+  nothing in the pipeline has ever exercised the hosted project.
+- L3 (2026-12-08) - evidence: `supabase/migrations/20260527000002_invitations.sql:31-35` uses `USING (true)`,
+  so the public anon key can read every invitation token and email; `supabase/functions/send-email/index.ts`
+  has no authorization check, so it is an open relay for the Resend account. Both were verified by reading
+  the files, not inferred.
+- L4 (2026-12-08) - evidence: every `invitations` read in the application is service-role, and the only
+  browser read is the signed-in admin's list already covered by the admin policy. The anonymous SELECT
+  policy is therefore vestigial and dropping it breaks nothing in the repository.
+- L5 (2026-12-08) - evidence: both `send-email` callers are function-to-function and already send the
+  service-role key as bearer; no browser code calls `send-email`. A bearer check is therefore satisfiable
+  without breaking password reset, which itself runs without a user session.
+- L6 (2026-12-08) - decision: the tasks run one at a time, not in parallel. Concurrent suites against one
+  local Supabase stack kill Deno isolates and produce failures that look like spec defects.
+- L7 (2026-12-08) - environment: the local stack is running (db, studio, pg_meta, storage, rest, realtime,
+  inbucket, auth, kong) but the `supabase_edge_runtime` container is NOT, so any check that calls an edge
+  function needs `supabase functions serve` first.
+- L8 (2026-12-08) - environment: the work happens on branch `feat/v1-go-live-p0`, cut from `main` at `d07f764`.
+- L9 (2026-12-08) - open question, not blocking: the hosted `verify_jwt` setting for `send-email` is not in
+  the repository (`supabase/config.toml` has no `[functions]` section), so it is unknown whether the hosted
+  gateway already blocks anonymous calls. The in-function check is correct either way.
