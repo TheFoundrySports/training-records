@@ -88,7 +88,7 @@ The unit suite stays at 148 files, 1374 passed, 3 pre-existing skips.
 | ID | Specs | Task | Route | Commit |
 | --- | --- | --- | --- | --- |
 | T1 | S1, S2, S7 | Drop the anonymous SELECT policy on `invitations`; prove with an integration test that anon reads zero rows and the admin still reads the list | gentle-ai-worker | `00878c0` |
-| T2 | S1, S3, S7 | Guard `send-email` with a service-role bearer check placed after the method check; prove with a spec that an anonymous POST is rejected and the failure contracts hold | gentle-ai-worker | pending |
+| T2 | S1, S3, S7 | Guard `send-email` with a service-role bearer check placed after the method check; prove with a spec that an anonymous POST is rejected and the failure contracts hold | gentle-ai-worker | `d0cba6b` |
 | T3 | S1, S4 | Guarded production migration path (`supabase db push --linked`) with a pending-migration preview and an explicit confirmation | gentle-ai-worker | pending |
 | T4 | S1, S5, S7 | Move the reference catalog into an idempotent migration; keep demo users and sample workouts out of it | gentle-ai-worker | pending |
 | T5 | S1, S6 | Production environment variables and a deployment runbook | gentle-ai-worker | pending |
@@ -122,3 +122,8 @@ The unit suite stays at 148 files, 1374 passed, 3 pre-existing skips.
 - L11 (2026-12-08) - evidence: the local Kong gateway is NOT published on 127.0.0.1:54321 on this machine (a host process holds the port), so the E2E and integration runs use `SUPABASE_TEST_URL=http://127.0.0.1:54325` through a proxy container. This is an environment artifact, not a repository defect.
 - L12 (2026-12-08) - correction: the unit-suite baseline on this branch is 148 files / 1375 passed / 3 skipped, one passing test more than S7 records (1374). After T1 it is 149 files / 1377 passed / 3 skipped - exactly the new file's two tests, same three pre-existing skips, nothing that passed before fails now. S7's intent holds; its number was off by one.
 - L13 (2026-12-08) - evidence: the repository has six service-role reads of `invitations`, not three (`accept-invite:80` and `:131`, `create-invite:98` and `:125`, `register-user:87` and `:108`). All six are service-role, so the conclusion behind S2 is unchanged.
+- L14 (2026-12-08) - evidence: T2 delivered in `d0cba6b`. RED, before the guard, an anonymous POST reached the provider check and answered `500 Resend API key not configured`; the response carried `X-Kong-Upstream-Latency`, so the function produced it, not the gateway. GREEN is `401` with the function's own body.
+- L15 (2026-12-08) - evidence: the gateway's 401 is distinguishable from the function's — the gateway answers `{"code","message","msg"}` with an `sb-error-code` header, the function answers `{"error":{"code","message"}}`. The new spec pins the function's body, so a gateway answer cannot fake the fix.
+- L16 (2026-12-08) - evidence: fail-closed is proven, not assumed. With `SUPABASE_SERVICE_ROLE_KEY` emptied, even a real service-role bearer is refused with 401.
+- L17 (2026-12-08) - evidence: the E2E suite is now 66 passed / 0 failed / 0 skipped across `anon`, `chromium` and `admin` (63 before plus the 3 new tests). The unit suite is unchanged at 149 files / 1377 passed / 3 skipped. S7 holds with the new numbers.
+- L18 (2026-12-08) - delivery note: the branch holds two commits and 591 authored changed lines, past the ~400-line review slice. Publishing shape (push, pull request, chained slices) is the user's decision; nothing has been pushed.
