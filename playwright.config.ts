@@ -85,9 +85,10 @@ export default defineConfig({
         storageState: { cookies: [], origins: [] },
       },
       // The unauthenticated specs: the login flow (auth.spec.ts), the public
-      // sign-up (register.spec.ts) and the password reset (reset.spec.ts).
-      // All run without a storage state.
-      testMatch: /\/(auth|register|reset)\.spec\.ts$/,
+      // sign-up (register.spec.ts), the password reset (reset.spec.ts) and
+      // the authorization of the mail relay (send-email-auth.spec.ts). All
+      // run without a storage state.
+      testMatch: /\/(auth|register|reset|send-email-auth)\.spec\.ts$/,
     },
 
     // ── Calendar E2E tests (authenticated) ───────────────────────────────────
