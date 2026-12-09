@@ -87,7 +87,7 @@ The unit suite stays at 148 files, 1374 passed, 3 pre-existing skips.
 
 | ID | Specs | Task | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S1, S2, S7 | Drop the anonymous SELECT policy on `invitations`; prove with an integration test that anon reads zero rows and the admin still reads the list | gentle-ai-worker | pending |
+| T1 | S1, S2, S7 | Drop the anonymous SELECT policy on `invitations`; prove with an integration test that anon reads zero rows and the admin still reads the list | gentle-ai-worker | `00878c0` |
 | T2 | S1, S3, S7 | Guard `send-email` with a service-role bearer check placed after the method check; prove with a spec that an anonymous POST is rejected and the failure contracts hold | gentle-ai-worker | pending |
 | T3 | S1, S4 | Guarded production migration path (`supabase db push --linked`) with a pending-migration preview and an explicit confirmation | gentle-ai-worker | pending |
 | T4 | S1, S5, S7 | Move the reference catalog into an idempotent migration; keep demo users and sample workouts out of it | gentle-ai-worker | pending |
@@ -118,3 +118,7 @@ The unit suite stays at 148 files, 1374 passed, 3 pre-existing skips.
 - L9 (2026-12-08) - open question, not blocking: the hosted `verify_jwt` setting for `send-email` is not in
   the repository (`supabase/config.toml` has no `[functions]` section), so it is unknown whether the hosted
   gateway already blocks anonymous calls. The in-function check is correct either way.
+- L10 (2026-12-08) - evidence: T1 delivered in `00878c0`. RED, before the migration existed, the anon client read 63 invitation rows including tokens and e-mail addresses; GREEN after `supabase db reset` is 2 tests passing. `pg_policy` on `public.invitations` now holds only "Admins have full access to invitations".
+- L11 (2026-12-08) - evidence: the local Kong gateway is NOT published on 127.0.0.1:54321 on this machine (a host process holds the port), so the E2E and integration runs use `SUPABASE_TEST_URL=http://127.0.0.1:54325` through a proxy container. This is an environment artifact, not a repository defect.
+- L12 (2026-12-08) - correction: the unit-suite baseline on this branch is 148 files / 1375 passed / 3 skipped, one passing test more than S7 records (1374). After T1 it is 149 files / 1377 passed / 3 skipped - exactly the new file's two tests, same three pre-existing skips, nothing that passed before fails now. S7's intent holds; its number was off by one.
+- L13 (2026-12-08) - evidence: the repository has six service-role reads of `invitations`, not three (`accept-invite:80` and `:131`, `create-invite:98` and `:125`, `register-user:87` and `:108`). All six are service-role, so the conclusion behind S2 is unchanged.
