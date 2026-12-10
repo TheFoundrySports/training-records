@@ -121,7 +121,7 @@ function pathWithoutSupabase(): string {
 }
 
 function createScratch(
-  options: { linked?: boolean; dirty?: boolean; ignored?: boolean } = {},
+  options: { linked?: boolean; dirty?: boolean; ignored?: boolean; ignoredArtifact?: boolean } = {},
 ): Scratch {
   if (!existsSync(SCRIPT_PATH)) {
     throw new Error(
@@ -141,7 +141,7 @@ function createScratch(
 
   // supabase/.temp/ is ignored on purpose (it holds the link) and must not
   // trip the ignored-migrations guard; *.local.sql stands in for any ignore rule.
-  writeFileSync(join(root, '.gitignore'), 'supabase/.temp/\n*.local.sql\n')
+  writeFileSync(join(root, '.gitignore'), 'supabase/.temp/\n*.local.sql\n.DS_Store\n*.local.md\n')
 
   git(root, ['init', '--quiet'])
   git(root, ['config', 'user.email', 'deploy-db-test@example.com'])
@@ -162,6 +162,12 @@ function createScratch(
       join(root, 'supabase', 'migrations', '20260101000008_hidden.local.sql'),
       '-- ignored by git, still discovered by the CLI\n',
     )
+  }
+
+  if (options.ignoredArtifact) {
+    // Ignored, but not SQL: the CLI never applies these.
+    writeFileSync(join(root, 'supabase', 'migrations', '.DS_Store'), 'finder\n')
+    writeFileSync(join(root, 'supabase', 'migrations', 'notes.local.md'), '# notes\n')
   }
 
   if (options.linked !== false) {
@@ -339,15 +345,25 @@ describe('scripts/deploy-db.sh — guarded production migration path', () => {
     expect(readStubLog(scratch).filter((call) => call.includes('db push'))).toHaveLength(0)
   })
 
-  it('refuses to run when supabase/migrations holds a git-ignored file', async () => {
-    const scratch = createScratch({ ignored: true })
+  it('refuses to run when supabase/migrations holds a git-ignored SQL migration', async () => {
+    const scratch = createScratch({ ignored: true, ignoredArtifact: true })
 
     const result = await runScript(scratch, ['--yes'])
 
     expect(result.code).not.toBe(0)
-    expect(result.stderr).toMatch(/ERROR: supabase\/migrations has git-ignored files/)
+    expect(result.stderr).toMatch(/ERROR: supabase\/migrations has git-ignored SQL migrations/)
     expect(result.stderr).toContain('20260101000008_hidden.local.sql')
+    expect(result.stderr).not.toContain('notes.local.md')
     expect(readStubLog(scratch)).toEqual([])
+  })
+
+  it('does not let a git-ignored non-SQL artifact block the deploy', async () => {
+    const scratch = createScratch({ ignoredArtifact: true })
+
+    const result = await runScript(scratch, ['--yes'])
+
+    expect(result.code).toBe(0)
+    expect(readStubLog(scratch)).toContain('db push --linked --yes')
   })
 
   it('prints the usage and applies nothing for --help', async () => {

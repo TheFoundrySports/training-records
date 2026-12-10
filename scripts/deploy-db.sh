@@ -10,11 +10,13 @@
 #   - Refuses to run when the Supabase CLI is not installed.
 #   - Refuses to run when this checkout is not linked to a project
 #     (supabase/.temp/project-ref is missing).
-#   - Refuses to run when supabase/migrations has uncommitted or git-ignored
-#     files, so production and the repository cannot drift apart.
-#   - Only the pending migrations are applied, but this script does NOT
-#     inspect their SQL: a destructive statement in a pending migration WILL
-#     drop production data. Read the preview before confirming.
+#   - Refuses to run when supabase/migrations has uncommitted files or
+#     git-ignored .sql migrations, so production and the repository cannot
+#     drift apart.
+#   - The preview only lists the pending migrations; this script does NOT
+#     inspect their SQL. A destructive statement WILL drop production data:
+#     open and read each listed file under supabase/migrations before
+#     confirming.
 #   - The confirmation requires typing the target project ref.
 #   - Right before the push, the project ref and committed migrations are
 #     re-checked against the preview; any change aborts without pushing.
@@ -39,8 +41,9 @@ Usage: $(basename "$0") [--yes]
 
 Applies the pending migrations under supabase/migrations to the linked Supabase project.
 
-The pending migrations are always listed first. Their SQL is not inspected: read
-the preview, since a destructive migration drops data. Applying needs an explicit
+The pending migrations are always listed first, but their SQL is not inspected:
+open and read each listed file under supabase/migrations before confirming,
+since a destructive statement drops production data. Applying needs an explicit
 confirmation: type the target project ref, or pass --yes when there is no
 terminal (CI).
 
@@ -116,7 +119,10 @@ require_committed_migrations() {
     exit 1
   fi
 
-  # `git status --porcelain` hides ignored files, but the CLI still applies them.
+  # `git status --porcelain` hides ignored files, but the CLI still applies
+  # ignored .sql migrations. Other ignored artifacts (.DS_Store, notes) are
+  # never applied, so they are not reported. A trailing `"` covers git's
+  # quoting of unusual file names.
   local ignored
   if ! ignored="$(git -C "$REPO_ROOT" ls-files --others --ignored --exclude-standard -- supabase/migrations 2>&1)"; then
     echo "ERROR: cannot list the git-ignored files of supabase/migrations." >&2
@@ -124,8 +130,9 @@ require_committed_migrations() {
     exit 1
   fi
 
+  ignored="$(printf '%s\n' "$ignored" | grep -E '\.sql"?$' || true)"
   if [ -n "$ignored" ]; then
-    echo "ERROR: supabase/migrations has git-ignored files." >&2
+    echo "ERROR: supabase/migrations has git-ignored SQL migrations." >&2
     printf '%s\n' "$ignored" | sed 's/^/  /' >&2
     echo "  The CLI would apply them although they are not in the repository;" >&2
     echo "  commit or remove them first." >&2
