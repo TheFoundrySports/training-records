@@ -45,6 +45,8 @@ printf '%s\\n' "$*" >> "$SUPABASE_STUB_LOG"
 
 case "\${1:-} \${2:-}" in
   "migration list")
+    # Optional hook: simulates a change made while the preview is shown.
+    if [ -n "\${SUPABASE_STUB_ON_LIST:-}" ]; then bash -c "$SUPABASE_STUB_ON_LIST"; fi
     echo "Migrations to be applied:"
     echo "  ${PENDING_MIGRATION}"
     echo "  20260101000002_add_gadget.sql"
@@ -324,6 +326,26 @@ describe('scripts/deploy-db.sh — guarded production migration path', () => {
 
     expect(result.code).toBe(0)
     expect(result.stdout).toMatch(/Usage:/)
+    expect(readStubLog(scratch).filter((call) => call.includes('db push'))).toHaveLength(0)
+  })
+
+  it.each([
+    ['the linked project ref changes', `echo zyxwvutsrqponmlkjihg > supabase/.temp/project-ref`],
+    ['an uncommitted migration appears', `echo '-- late' > supabase/migrations/20260101000010_late.sql`],
+    [
+      'a new migration is committed',
+      `echo '-- late' > supabase/migrations/20260101000010_late.sql && git add supabase/migrations && git commit --quiet -m late`,
+    ],
+  ])('refuses to push when %s after the preview', async (_label, hook) => {
+    const scratch = createScratch()
+
+    const result = await runScript(scratch, ['--yes'], {
+      SUPABASE_STUB_ON_LIST: `cd ${shellQuote(scratch.root)} && ${hook}`,
+    })
+
+    expect(result.code).not.toBe(0)
+    expect(result.stderr).toMatch(/ERROR/)
+    expect(readStubLog(scratch)).toContain('migration list --linked')
     expect(readStubLog(scratch).filter((call) => call.includes('db push'))).toHaveLength(0)
   })
 

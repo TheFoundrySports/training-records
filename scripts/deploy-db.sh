@@ -14,6 +14,8 @@
 #     production and the repository cannot drift apart.
 #   - Only pending migrations are applied; no data is dropped.
 #   - The confirmation requires typing the target project ref.
+#   - Right before the push, the project ref and committed migrations are
+#     re-checked against the preview; any change aborts without pushing.
 #
 # Docs: https://supabase.com/docs/guides/deployment/database-migrations
 
@@ -110,6 +112,29 @@ require_committed_migrations() {
   fi
 }
 
+migrations_fingerprint() {
+  git -C "$REPO_ROOT" rev-parse --verify --quiet "HEAD:supabase/migrations" 2>/dev/null || echo none
+}
+
+require_unchanged_since_preview() {
+  local current_ref=""
+  if [ -f "$PROJECT_REF_FILE" ]; then
+    current_ref="$(tr -d '[:space:]' <"$PROJECT_REF_FILE")"
+  fi
+  if [ "$current_ref" != "$PROJECT_REF" ]; then
+    echo "ERROR: the linked project changed after the preview (was $PROJECT_REF, now ${current_ref:-none}) — nothing was applied." >&2
+    exit 1
+  fi
+
+  require_committed_migrations
+
+  if [ "$(migrations_fingerprint)" != "$MIGRATIONS_FINGERPRINT" ]; then
+    echo "ERROR: the committed migrations changed after the preview — nothing was applied." >&2
+    echo "  Re-run the script to review the new pending migrations." >&2
+    exit 1
+  fi
+}
+
 confirm() {
   if [ "$ASSUME_YES" = true ]; then
     echo "--yes was given: applying without an interactive confirmation."
@@ -136,6 +161,7 @@ require_cli
 require_linked_project
 require_migrations_dir
 require_committed_migrations
+MIGRATIONS_FINGERPRINT="$(migrations_fingerprint)"
 
 # The CLI reads the link (supabase/.temp/project-ref) from its working
 # directory, so it has to run in the repository root.
@@ -152,6 +178,7 @@ fi
 
 echo ""
 confirm
+require_unchanged_since_preview
 
 echo ""
 echo "==> Applying the pending migrations (supabase db push --linked)"
