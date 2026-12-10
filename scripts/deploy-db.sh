@@ -10,12 +10,16 @@
 #   - Refuses to run when the Supabase CLI is not installed.
 #   - Refuses to run when this checkout is not linked to a project
 #     (supabase/.temp/project-ref is missing).
-#   - Refuses to run when supabase/migrations has uncommitted changes, so
-#     production and the repository cannot drift apart.
-#   - Only pending migrations are applied; no data is dropped.
+#   - Refuses to run when supabase/migrations has uncommitted or git-ignored
+#     files, so production and the repository cannot drift apart.
+#   - Only the pending migrations are applied, but this script does NOT
+#     inspect their SQL: a destructive statement in a pending migration WILL
+#     drop production data. Read the preview before confirming.
 #   - The confirmation requires typing the target project ref.
 #   - Right before the push, the project ref and committed migrations are
 #     re-checked against the preview; any change aborts without pushing.
+#   - Residual race: a migration changed while `supabase db push` itself runs
+#     is still applied — the CLI offers no lock.
 #
 # Docs: https://supabase.com/docs/guides/deployment/database-migrations
 
@@ -35,7 +39,8 @@ Usage: $(basename "$0") [--yes]
 
 Applies the pending migrations under supabase/migrations to the linked Supabase project.
 
-The pending migrations are always listed first. Applying them needs an explicit
+The pending migrations are always listed first. Their SQL is not inspected: read
+the preview, since a destructive migration drops data. Applying needs an explicit
 confirmation: type the target project ref, or pass --yes when there is no
 terminal (CI).
 
@@ -108,6 +113,22 @@ require_committed_migrations() {
     printf '%s\n' "$changes" | sed 's/^/  /' >&2
     echo "  Commit them first: a migration that was never committed leaves" >&2
     echo "  production and the repository out of sync." >&2
+    exit 1
+  fi
+
+  # `git status --porcelain` hides ignored files, but the CLI still applies them.
+  local ignored
+  if ! ignored="$(git -C "$REPO_ROOT" ls-files --others --ignored --exclude-standard -- supabase/migrations 2>&1)"; then
+    echo "ERROR: cannot list the git-ignored files of supabase/migrations." >&2
+    printf '%s\n' "$ignored" | sed 's/^/  /' >&2
+    exit 1
+  fi
+
+  if [ -n "$ignored" ]; then
+    echo "ERROR: supabase/migrations has git-ignored files." >&2
+    printf '%s\n' "$ignored" | sed 's/^/  /' >&2
+    echo "  The CLI would apply them although they are not in the repository;" >&2
+    echo "  commit or remove them first." >&2
     exit 1
   fi
 }

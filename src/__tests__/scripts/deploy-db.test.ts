@@ -120,7 +120,9 @@ function pathWithoutSupabase(): string {
   return directories.filter((dir) => !existsSync(join(dir, 'supabase'))).join(':')
 }
 
-function createScratch(options: { linked?: boolean; dirty?: boolean } = {}): Scratch {
+function createScratch(
+  options: { linked?: boolean; dirty?: boolean; ignored?: boolean } = {},
+): Scratch {
   if (!existsSync(SCRIPT_PATH)) {
     throw new Error(
       `scripts/deploy-db.sh is missing at ${SCRIPT_PATH}. The RED test must fail before the script exists.`,
@@ -137,6 +139,10 @@ function createScratch(options: { linked?: boolean; dirty?: boolean } = {}): Scr
   symlinkSync(SCRIPT_PATH, join(root, 'scripts', 'deploy-db.sh'))
   writeFileSync(join(root, 'supabase', 'migrations', '20260101000000_base.sql'), '-- scratch\n')
 
+  // supabase/.temp/ is ignored on purpose (it holds the link) and must not
+  // trip the ignored-migrations guard; *.local.sql stands in for any ignore rule.
+  writeFileSync(join(root, '.gitignore'), 'supabase/.temp/\n*.local.sql\n')
+
   git(root, ['init', '--quiet'])
   git(root, ['config', 'user.email', 'deploy-db-test@example.com'])
   git(root, ['config', 'user.name', 'Deploy DB Test'])
@@ -148,6 +154,13 @@ function createScratch(options: { linked?: boolean; dirty?: boolean } = {}): Scr
     writeFileSync(
       join(root, 'supabase', 'migrations', '20260101000009_uncommitted.sql'),
       '-- never committed\n',
+    )
+  }
+
+  if (options.ignored) {
+    writeFileSync(
+      join(root, 'supabase', 'migrations', '20260101000008_hidden.local.sql'),
+      '-- ignored by git, still discovered by the CLI\n',
     )
   }
 
@@ -224,11 +237,16 @@ function runScriptInTerminal(
     SUPABASE_STUB_LOG: scratch.logPath,
   }
 
+  // `script` does not reliably propagate the child's exit status (notably on
+  // macOS), so the wrapped command records its own status in a file.
+  const statusPath = join(scratch.root, 'terminal-status')
+  rmSync(statusPath, { force: true })
   const command = [script, ...args].map(shellQuote).join(' ')
+  const inner = `bash ${command}; echo $? > ${shellQuote(statusPath)}`
   const terminal =
     process.platform === 'darwin'
-      ? `script -q /dev/null bash ${command}`
-      : `script -q -e -c ${shellQuote(`bash ${command}`)} /dev/null`
+      ? `script -q /dev/null bash -c ${shellQuote(inner)}`
+      : `script -q -e -c ${shellQuote(inner)} /dev/null`
   // The sleep keeps the pipe open: the pseudo terminal drops what it received
   // when the writing end closes, and the script only reads the answer after
   // it has printed the pending migrations.
@@ -246,8 +264,9 @@ function runScriptInTerminal(
     child.stderr.on('data', (chunk: string) => {
       stderr += chunk
     })
-    child.on('close', (code) => {
-      resolveRun({ code, stdout, stderr })
+    child.on('close', () => {
+      const status = existsSync(statusPath) ? readFileSync(statusPath, 'utf8').trim() : ''
+      resolveRun({ code: status === '' ? null : Number(status), stdout, stderr })
     })
   })
 }
@@ -270,6 +289,7 @@ describe('scripts/deploy-db.sh — guarded production migration path', () => {
     const calls = readStubLog(scratch)
 
     expect(result.code).toBe(0)
+    expect(calls).toContain('migration list --linked')
     expect(calls.filter((call) => call.includes('db push'))).toEqual(['db push --linked --yes'])
     expect(calls.filter((call) => call.includes('db reset'))).toHaveLength(0)
     expect(calls.indexOf('migration list --linked')).toBeLessThan(calls.indexOf('db push --linked --yes'))
@@ -319,6 +339,17 @@ describe('scripts/deploy-db.sh — guarded production migration path', () => {
     expect(readStubLog(scratch).filter((call) => call.includes('db push'))).toHaveLength(0)
   })
 
+  it('refuses to run when supabase/migrations holds a git-ignored file', async () => {
+    const scratch = createScratch({ ignored: true })
+
+    const result = await runScript(scratch, ['--yes'])
+
+    expect(result.code).not.toBe(0)
+    expect(result.stderr).toMatch(/ERROR: supabase\/migrations has git-ignored files/)
+    expect(result.stderr).toContain('20260101000008_hidden.local.sql')
+    expect(readStubLog(scratch)).toEqual([])
+  })
+
   it('prints the usage and applies nothing for --help', async () => {
     const scratch = createScratch()
 
@@ -332,6 +363,7 @@ describe('scripts/deploy-db.sh — guarded production migration path', () => {
   it.each([
     ['the linked project ref changes', `echo zyxwvutsrqponmlkjihg > supabase/.temp/project-ref`],
     ['an uncommitted migration appears', `echo '-- late' > supabase/migrations/20260101000010_late.sql`],
+    ['an ignored migration appears', `echo '-- late' > supabase/migrations/20260101000010_late.local.sql`],
     [
       'a new migration is committed',
       `echo '-- late' > supabase/migrations/20260101000010_late.sql && git add supabase/migrations && git commit --quiet -m late`,
@@ -349,15 +381,14 @@ describe('scripts/deploy-db.sh — guarded production migration path', () => {
     expect(readStubLog(scratch).filter((call) => call.includes('db push'))).toHaveLength(0)
   })
 
-  it.skipIf(!HAS_TERMINAL_TOOL)('needs the project ref, not a bare y, when interactive', async (ctx) => {
+  it.skipIf(!HAS_TERMINAL_TOOL)('needs the project ref, not a bare y, when interactive', async () => {
     const scratch = createScratch()
 
     const refused = await runScriptInTerminal(scratch, [], 'y')
-    if (!refused.stdout.includes(PROMPT_MARKER) && !refused.stderr.includes(PROMPT_MARKER)) {
-      ctx.skip('no pseudo terminal available on this machine')
-    }
 
-    expect(refused.code).not.toBe(0)
+    // A pseudo terminal exists here, so a missing prompt is a failure, not a skip.
+    expect(`${refused.stdout}${refused.stderr}`).toContain(PROMPT_MARKER)
+    expect(refused.code).toBe(1)
     expect(readStubLog(scratch).filter((call) => call.includes('db push'))).toHaveLength(0)
 
     const accepted = await runScriptInTerminal(scratch, [], PROJECT_REF)
