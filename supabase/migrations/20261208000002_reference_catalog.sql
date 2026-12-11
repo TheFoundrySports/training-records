@@ -2,10 +2,16 @@
 -- and bjj_techniques. Moved verbatim from supabase/seed.sql so the catalog the
 -- application needs reaches every environment, including production.
 --
--- Idempotent and non-destructive: every insert uses a target-less
--- ON CONFLICT DO NOTHING, which skips a row clashing with ANY unique constraint
--- (id or name), so re-running this migration never fails, never duplicates rows
--- and never overwrites or deletes rows that already exist.
+-- Non-destructive: every insert uses a target-less ON CONFLICT DO NOTHING,
+-- which skips a row clashing with ANY unique constraint (id or name). It never
+-- overwrites or deletes rows that already exist.
+--
+-- Re-running it against a database that already has the catalog inserts
+-- nothing and changes nothing. Against a database that already holds catalog
+-- rows with the same names but different ids, those rows are skipped, and an
+-- insert that depends on a skipped category (exercises.category_id references
+-- categories(id)) can then fail on the foreign key. This migration is
+-- therefore meant for a database whose catalog tables are empty.
 --
 -- Demo users and their sample workouts are local-only and stay in
 -- supabase/seed.sql (users are created by scripts/seed-users.sh).

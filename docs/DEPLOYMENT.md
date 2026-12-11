@@ -135,9 +135,15 @@ What it does **not** do:
 - It does not lock: a migration changed while `supabase db push` itself is running is still applied
   (documented residual race in the script header).
 - It passes no seed option, so `supabase/seed.sql` ("Seed data for local development only") is not part of
-  this path. The demo users from `scripts/seed-users.sh` never reach production. While the reference catalog
-  (categories, equipment, exercises, public WODs, BJJ techniques) is only in `seed.sql` and not yet in a
-  migration, a fresh production database will not contain it — check the catalog after deploying.
+  this path. The demo users from `scripts/seed-users.sh` never reach production. The reference catalog
+  (categories, equipment, exercises, public WODs, `ai_settings`, BJJ techniques) ships in the migration
+  `supabase/migrations/20261208000002_reference_catalog.sql`, so it reaches production through this path.
+- It never overwrites existing catalog rows: every catalog insert skips a row that clashes on `id` or `name`,
+  so a database that already has `ai_settings` or `bjj_techniques` rows keeps its own values. Before the first
+  push, confirm that the catalog tables (`categories`, `equipment`, `exercises`, `public_wods`, `ai_settings`,
+  `bjj_techniques`) are empty, or accept that clashing rows are skipped. An admin can have written to
+  `public_wods` and `bjj_techniques` (they have admin insert policies). A skipped category with a catalog name
+  but a different id makes the dependent exercise insert fail on the foreign key.
 - It takes no backup.
 
 Exit codes: `0` applied, `1` refused or failed, `2` unknown argument.
