@@ -17,6 +17,7 @@ A workout tracking web app for athletes — log CrossFit/functional workouts and
 - [AI Integration](#ai-integration)
 - [User Roles](#user-roles)
 - [Database](#database)
+- [Deployment](#deployment)
 - [Commit Convention](#commit-convention)
 
 ---
@@ -321,8 +322,8 @@ The app uses an **OpenAI-compatible** chat completions interface — any provide
 
 ### How it works
 
-1. The `bjj-section-ai` and `ai-generate` Edge Functions call the AI provider
-2. The provider is configured in two places:
+1. The `ai-generate`, `training-evaluation`, `bjj-section-ai` and `workout-notes-ai` Edge Functions call the AI provider
+2. `ai-generate` and `training-evaluation` always use OpenAI (`gpt-4o-mini`). `bjj-section-ai` and `workout-notes-ai` are configured in two places:
    - **API key** — set as a Supabase Edge Function secret (never stored in DB)
    - **Provider settings** (base URL + model) — configurable by an admin from `/admin/ai-settings`
 
@@ -370,7 +371,7 @@ Log in as `admin@example.com`, go to **Admin → AI Settings**, and set:
 | State | Behaviour |
 |-------|-----------|
 | DB config present + `OPENAI_API_KEY` set | Full AI — uses DB base URL + model + env key |
-| No DB config + `OPENAI_API_KEY` set | Falls back to OpenAI defaults (`gpt-4o-mini`) |
+| No DB config + `OPENAI_API_KEY` set | `bjj-section-ai` / `workout-notes-ai` fall back to MiniMax defaults (`https://api.minimax.io/v1`, `MiniMax-M3`) |
 | No key at all | Returns a mock response — app doesn't crash |
 
 ---
@@ -409,6 +410,14 @@ Migrations live in `supabase/migrations/` and are applied in order by `supabase 
 | `20260415000003` | BJJ create workout RPC |
 | `20260426000001` | Add `guard_pass` to BJJ category constraint |
 | `20260427000001` | AI settings table (provider config) |
+
+---
+
+## Deployment
+
+Production environment variables (which are required, which are browser-exposed, which must stay unset) and the
+deployment runbook (`scripts/deploy-db.sh`, `scripts/deploy-functions.sh`, serving the SPA, post-deploy checks,
+failed-migration recovery) are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ---
 

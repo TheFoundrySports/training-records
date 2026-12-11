@@ -32,7 +32,7 @@ flowchart LR
   SupaAuth --> DB
 ```
 
-> **MVP note:** The SPA calls Supabase PostgREST directly via the Supabase JS client for all CRUD operations. Edge Functions are used only for AI workout generation. A future iteration will route all mutations through the Edge Function gateway (`/api/v1/`).
+> **MVP note:** The SPA calls Supabase PostgREST directly via the Supabase JS client for most CRUD operations. Edge Functions serve AI, Garmin, auth/admin flows and the exercise and public-WOD endpoints; the latter are reached through the relative `/api/v1/` path (`src/lib/api.ts`), which the Vite dev server proxies and a production host must route to `<SUPABASE_URL>/functions/v1/` (see [DEPLOYMENT.md](DEPLOYMENT.md)).
 
 ## Data Models
 
