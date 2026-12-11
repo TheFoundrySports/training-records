@@ -2,9 +2,10 @@
 -- and bjj_techniques. Moved verbatim from supabase/seed.sql so the catalog the
 -- application needs reaches every environment, including production.
 --
--- Idempotent and non-destructive: every insert uses ON CONFLICT ... DO NOTHING,
--- so re-running this migration never fails, never duplicates rows and never
--- overwrites or deletes rows that already exist.
+-- Idempotent and non-destructive: every insert uses a target-less
+-- ON CONFLICT DO NOTHING, which skips a row clashing with ANY unique constraint
+-- (id or name), so re-running this migration never fails, never duplicates rows
+-- and never overwrites or deletes rows that already exist.
 --
 -- Demo users and their sample workouts are local-only and stay in
 -- supabase/seed.sql (users are created by scripts/seed-users.sh).
@@ -18,7 +19,7 @@ values
   ('cccccccc-0000-0000-0000-000000000002', 'Weightlifting',   'Olympic and barbell strength movements'),
   ('cccccccc-0000-0000-0000-000000000003', 'Monostructural',  'Cyclical cardio movements (running, rowing, etc.)'),
   ('cccccccc-0000-0000-0000-000000000004', 'Mixed Modal',     'Workouts combining multiple movement categories')
-on conflict (id) do nothing;
+on conflict do nothing;
 
 -- ---------------------------------------------------------------------------
 -- Reference data: equipment
@@ -31,7 +32,7 @@ values
   ('eeeeeeee-0000-0000-0000-000000000004', 'Jump rope',       'Speed or standard jump rope'),
   ('eeeeeeee-0000-0000-0000-000000000005', 'Box',             'Plyo box (20"/24"/30")'),
   ('eeeeeeee-0000-0000-0000-000000000006', 'Rowing machine',  'Concept2 or equivalent ergometer')
-on conflict (id) do nothing;
+on conflict do nothing;
 
 -- ---------------------------------------------------------------------------
 -- Reference data: exercises (one per major category)
@@ -379,7 +380,7 @@ values
     array[]::uuid[],
     false
   )
-on conflict (id) do nothing;
+on conflict do nothing;
 
 -- ---------------------------------------------------------------------------
 -- Reference data: public_wods (37 WODs from oldcode JSON files)
@@ -1023,14 +1024,14 @@ Round 3: 90 Double-unders, 27 Cal Row, 9 Bar Muscle-ups$$,
   'General',
   '2024-04-12T00:00:00Z'
 )
-on conflict (id) do nothing;
+on conflict do nothing;
 
 -- ---------------------------------------------------------------------------
 -- AI Settings (single-row, always use id 00000000-0000-0000-0000-000000000001)
 -- ---------------------------------------------------------------------------
 insert into public.ai_settings (id, provider_name, base_url, model)
 values ('00000000-0000-0000-0000-000000000001', 'minimax', 'https://api.minimax.io/v1', 'MiniMax-M3')
-on conflict (id) do nothing;
+on conflict do nothing;
 
 -- ---------------------------------------------------------------------------
 -- Reference data: bjj_techniques
@@ -1085,4 +1086,4 @@ values
   ('Positional Reset',       'Reinicio posicional',          'Reanudar desde una posición específica después de que la acción se detenga.',                     'other'),
   ('Stand-up Defense',       'Defensa de pie',               'Volver a ponerse de pie desde la posición inferior.',                                            'other'),
   ('Grip Fighting',          'Pelea de agarres',             'Controlar y romper agarres del oponente para dictar la dinámica del combate.',                  'other')
-on conflict (name) do nothing;
+on conflict do nothing;

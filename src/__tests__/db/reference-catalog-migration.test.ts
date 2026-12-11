@@ -42,9 +42,11 @@ describe(`${MIGRATION_FILE} — reference catalog`, () => {
   it('makes every insert a no-op on conflict (idempotent, never overwrites)', () => {
     const sql = migration()
     const inserts = sql.match(/^insert into /gim) ?? []
-    const noOps = sql.match(/^on conflict \([a-z_]+\) do nothing;/gim) ?? []
+    const noOps = sql.match(/^on conflict do nothing;/gim) ?? []
     expect(inserts.length).toBe(CATALOG_TABLES.length)
     expect(noOps.length).toBe(inserts.length)
+    // target-less: a targeted clause aborts on a clash with another unique key
+    expect(sql).not.toMatch(/on\s+conflict\s*\(/i)
     expect(sql).not.toMatch(/do\s+update/i)
   })
 
