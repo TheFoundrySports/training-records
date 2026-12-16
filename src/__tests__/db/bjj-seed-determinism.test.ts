@@ -2,7 +2,7 @@
  * RED tests for seed data determinism
  * 
  * Covers REQ-BP1 (deterministic demo seed) and REQ-BP2 (catalog top-up):
- *   - seed.sql includes transition + other technique categories
+ *   - the reference catalog migration includes transition + other technique categories
  *   - seed-rolls.sql has no `order by random()` (non-deterministic)
  *   - seed-rolls.sql has technique_ids backfill statement (set-based update)
  *   - seed-rolls.sql has fail-loud guard if technique name lookup fails
@@ -15,16 +15,19 @@ import { readFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, it, expect } from 'vitest'
 
-const SEED_SQL_PATH = resolve(__dirname, '../../../supabase/seed.sql')
+const CATALOG_MIGRATION_PATH = resolve(
+  __dirname,
+  '../../../supabase/migrations/20261208000002_reference_catalog.sql',
+)
 const SEED_ROLLS_PATH = resolve(__dirname, '../../../supabase/seed-rolls.sql')
 
-function readSeedSql(): string {
-  if (!existsSync(SEED_SQL_PATH)) {
+function readCatalogSql(): string {
+  if (!existsSync(CATALOG_MIGRATION_PATH)) {
     throw new Error(
-      `seed.sql missing at ${SEED_SQL_PATH}. The RED test must fail before GREEN implementation.`,
+      `reference catalog migration missing at ${CATALOG_MIGRATION_PATH}. The RED test must fail before GREEN implementation.`,
     )
   }
-  return readFileSync(SEED_SQL_PATH, 'utf8')
+  return readFileSync(CATALOG_MIGRATION_PATH, 'utf8')
 }
 
 function readSeedRolls(): string {
@@ -36,28 +39,28 @@ function readSeedRolls(): string {
   return readFileSync(SEED_ROLLS_PATH, 'utf8')
 }
 
-describe('seed.sql — REQ-BP2 catalog top-up', () => {
+describe('20261208000002_reference_catalog.sql — REQ-BP2 catalog top-up', () => {
   it('includes transition category techniques', () => {
-    const sql = readSeedSql()
+    const sql = readCatalogSql()
     // REQ-BP2: catalog MUST have transition techniques
     expect(sql).toMatch(/'transition'\)/i)
   })
 
   it('includes other category techniques', () => {
-    const sql = readSeedSql()
+    const sql = readCatalogSql()
     // REQ-BP2: catalog MUST have other techniques
     expect(sql).toMatch(/'other'\)/i)
   })
 
   it('has at least 2 techniques for transition category', () => {
-    const sql = readSeedSql()
+    const sql = readCatalogSql()
     // REQ-BP2: at least 2 techniques per new category
     const transitionMatches = sql.match(/'transition'\)/gi)
     expect(transitionMatches?.length).toBeGreaterThanOrEqual(2)
   })
 
   it('has at least 2 techniques for other category', () => {
-    const sql = readSeedSql()
+    const sql = readCatalogSql()
     const otherMatches = sql.match(/'other'\)/gi)
     expect(otherMatches?.length).toBeGreaterThanOrEqual(2)
   })
