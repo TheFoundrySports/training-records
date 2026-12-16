@@ -8,7 +8,7 @@
 -- requires fields like `aud` to be set correctly or login will fail with
 -- "invalid_credentials". Use the Admin API instead:
 --
---   SERVICE_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU"
+--   SERVICE_KEY="<local service_role key: supabase status -o env | grep SERVICE_ROLE_KEY>"
 --   curl -s -X POST "http://127.0.0.1:54321/auth/v1/admin/users" \
 --     -H "apikey: $SERVICE_KEY" -H "Authorization: Bearer $SERVICE_KEY" \
 --     -H "Content-Type: application/json" \
